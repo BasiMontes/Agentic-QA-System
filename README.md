@@ -1,8 +1,8 @@
 # Agentic QA System
 
-Increments 1–3 of Project B: a gated workflow from a requirement to a
-reviewable Playwright diff. Typed contracts, artifacts on disk, a human gate at
-every stop, and read-only access to the repository under test.
+Increments 1–4 of Project B: a gated workflow from a requirement to an applied,
+reviewed Playwright diff. Typed contracts, artifacts on disk, a human gate at
+every stop, and read-only access to the repository until the apply step.
 
 This is not a chatbot that writes tests. It is a workflow: each stage has a
 typed input, a typed output and a stop condition.
@@ -70,7 +70,29 @@ Checked in code:
 - Every file contains a Playwright test call.
 
 The run stops at `awaiting_diff_approval`. Approving the gate records the
-decision; applying the patch is a separate, later increment.
+decision; applying the patch is stage 5.
+
+### Stage 5 — apply the approved diff
+
+`qa apply` writes the approved files into the repository under test. It is
+deterministic: no model is called, and the content is exactly what the reviewer
+approved.
+
+| File | Content |
+|---|---|
+| `apply.json` | repository root, applied paths, sizes and SHA-256 of each file |
+
+Safety rules:
+
+- The run must be `diff_approved`; a pending or rejected diff cannot be applied.
+- The repository must still contain every file the diff stage read, otherwise
+  the apply is refused as a different repository.
+- Every path is re-validated with the reader's sandbox and every target must be
+  new. Preflight runs before the first write.
+- Files are written atomically. If a write fails, the files already created are
+  removed and the run stays `diff_approved`.
+
+The run ends at `applied`. Executing the new specs is a later increment.
 
 ## Quickstart
 
@@ -88,6 +110,8 @@ uv run qa approve demo-001 --gate test_plan --by your-name
 uv run qa generate demo-001 --repo ~/fresco-qa --fake
 uv run qa status demo-001
 uv run qa approve demo-001 --gate diff --by your-name
+# apply writes files: point it at a scratch copy, not at the real repository
+uv run qa apply demo-001 --repo /tmp/fresco-qa-copy
 ```
 
 Live run against a model API:
@@ -109,6 +133,8 @@ can replace `--repo` for the plan and generate stages.
 - The test plan must cover every selected scenario and cite only files that were read.
 - The diff must cover every plan case exactly once, create only new specs under
   `tests/e2e`, resolve every relative import and contain a Playwright test call.
+- Apply requires `diff_approved`, a repository that still matches the diff
+  stage's context, and new target paths only; a failed write is rolled back.
 - An invalid reply goes back to the model once with the validation error. A
   second failure stops the run and keeps the raw output for the reviewer.
 - The requirement and the repository excerpts are data. Instructions inside
@@ -130,6 +156,7 @@ running → awaiting_scope_approval → scope_approved → scenarios_selected
                                   → test_plan_approved | test_plan_rejected
                                   → awaiting_diff_approval
                                   → diff_approved | diff_rejected
+                                  → applied
         ↘ failed
 ```
 
@@ -144,8 +171,9 @@ src/agentic_qa/
   repo.py       read-only repository reader with a bounded context bundle
   plan.py       stage 3: test plan prompt, coverage and file-citation checks
   diff.py       stage 4: Playwright diff prompt, coverage, path and import checks
+  apply.py      stage 5: preflight, atomic writes and rollback of an approved diff
   demo.py       canned analysis, plan and diff for the offline demo
-  cli.py        analyze / select / plan / generate / status / approve / reject
+  cli.py        analyze / select / plan / generate / apply / status / approve / reject
 tests/          contract, store, repository, stage and CLI tests
 examples/       demo requirement
 docs/adr/       architecture decisions
@@ -159,5 +187,5 @@ uv run pytest
 
 ## Out of scope (next increments)
 
-Applying the patch, execution, test review, failure analysis and patch
-proposals. Increment 3 stops at a reviewed Playwright diff.
+Executing the applied specs, test review, failure analysis and patch proposals.
+Increment 4 stops after the approved diff is written.
