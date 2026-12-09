@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from .models import (
     AnalysisOutput,
+    ApplyResult,
     DiffProposal,
     GateDecision,
     ModelCall,
@@ -40,6 +41,7 @@ REPO_CONTEXT_FILE = "repo_context.json"
 REPO_CONTEXT_DIFF_FILE = "repo_context_diff.json"
 DIFF_FILE = "diff.json"
 DIFF_PATCH_FILE = "diff.patch"
+APPLY_FILE = "apply.json"
 
 GATE_STATES = {
     "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
@@ -165,6 +167,11 @@ class RunStore:
             json.loads(self.path(DIFF_FILE).read_text(encoding="utf-8"))
         )
 
+    def apply_result(self) -> ApplyResult:
+        return ApplyResult.model_validate(
+            json.loads(self.path(APPLY_FILE).read_text(encoding="utf-8"))
+        )
+
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
         payload = record.model_dump(mode="json")
         payload.update(changes)
@@ -243,6 +250,13 @@ class RunStore:
             stage="diff",
             calls=record.calls + calls,
         )
+
+    def complete_apply(self, result: ApplyResult) -> RunRecord:
+        record = self.record()
+        if record.status != "diff_approved":
+            raise GateError(f"run {self.run_id} is {record.status}, not diff_approved")
+        _write_json(self.path(APPLY_FILE), result.model_dump(mode="json"))
+        return self._save_record(record, status="applied", stage="apply")
 
     def fail(
         self, error: str, calls: list[ModelCall], stage: str | None = None

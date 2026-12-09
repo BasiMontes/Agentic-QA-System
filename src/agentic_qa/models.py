@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Risk = Literal["low", "medium", "high"]
+SPEC_PATH_PATTERN = r"^tests/e2e/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\.test\.ts$"
 ScenarioType = Literal[
     "happy_path",
     "error",
@@ -36,6 +37,7 @@ RunStatus = Literal[
     "awaiting_diff_approval",
     "diff_approved",
     "diff_rejected",
+    "applied",
     "failed",
 ]
 
@@ -179,7 +181,7 @@ class GeneratedFile(StrictModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
 
-    path: str = Field(pattern=r"^tests/e2e/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\.test\.ts$")
+    path: str = Field(pattern=SPEC_PATH_PATTERN)
     case_ids: list[str] = Field(min_length=1)
     content: str = Field(min_length=1)
 
@@ -225,6 +227,20 @@ class DiffProposal(StrictModel):
         return self
 
 
+class AppliedFile(StrictModel):
+    path: str = Field(pattern=SPEC_PATH_PATTERN)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    bytes: int = Field(ge=1)
+
+
+class ApplyResult(StrictModel):
+    """Proof of what the apply stage wrote, and where."""
+
+    repo: str = Field(min_length=1)
+    files: list[AppliedFile] = Field(min_length=1)
+    applied_at: datetime
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -253,7 +269,7 @@ class GateDecision(StrictModel):
 
 class RunRecord(StrictModel):
     run_id: str
-    stage: Literal["analyze", "plan", "diff"] = "analyze"
+    stage: Literal["analyze", "plan", "diff", "apply"] = "analyze"
     status: RunStatus = "running"
     created_at: datetime
     updated_at: datetime
