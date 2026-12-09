@@ -189,3 +189,48 @@ def test_generate_before_plan_approval_is_a_clean_error(tmp_path, capsys):
     ) == 1
 
     assert "not test_plan_approved" in capsys.readouterr().err
+
+
+def test_apply_writes_the_approved_diff(tmp_path, capsys):
+    runs = approved_plan(tmp_path)
+    capsys.readouterr()
+    repo = make_repo(tmp_path)
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["approve", "r1", "--gate", "diff", "--by", "ana", "--runs-dir", str(runs)]
+    ) == 0
+    capsys.readouterr()
+
+    assert main(
+        ["apply", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 0
+    out = capsys.readouterr().out
+    assert "applied:     2 new files" in out
+    assert "tests/e2e/generated/tc-1.test.ts" in out
+    assert (repo / "tests/e2e/generated/tc-1.test.ts").exists()
+    assert (repo / "tests/e2e/generated/tc-2.test.ts").exists()
+
+    assert main(["status", "r1", "--runs-dir", str(runs)]) == 0
+    status_out = capsys.readouterr().out
+    assert "status:  applied" in status_out
+    assert "stage:   apply" in status_out
+    assert "applied:     2 new files" in status_out
+
+
+def test_apply_before_diff_approval_is_a_clean_error(tmp_path, capsys):
+    runs = approved_plan(tmp_path)
+    capsys.readouterr()
+    repo = make_repo(tmp_path)
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    capsys.readouterr()
+
+    assert main(
+        ["apply", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 1
+
+    assert "not diff_approved" in capsys.readouterr().err
+    assert not (repo / "tests/e2e/generated/tc-1.test.ts").exists()

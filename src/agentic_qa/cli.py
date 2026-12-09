@@ -14,7 +14,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .analyze import AnalyzeError, analyze
+from .apply import ApplyError, apply_diff
 from .artifacts import (
+    APPLY_FILE,
     DIFF_FILE,
     DIFF_PATCH_FILE,
     PLAN_FILE,
@@ -121,6 +123,18 @@ def build_parser() -> argparse.ArgumentParser:
     generate_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     generate_cmd.set_defaults(func=_cmd_generate)
 
+    apply_cmd = sub.add_parser(
+        "apply", help="stage 5: write an approved diff into the repository"
+    )
+    apply_cmd.add_argument("run_id")
+    apply_cmd.add_argument(
+        "--repo",
+        type=Path,
+        help="path to the repository under test (or QA_REPO_PATH)",
+    )
+    apply_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    apply_cmd.set_defaults(func=_cmd_apply)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -177,6 +191,13 @@ def _print_diff(store: RunStore) -> None:
     print(f"patch:       {store.path(DIFF_PATCH_FILE)}")
     for question in diff.open_questions:
         print(f"open question: {question}")
+
+
+def _print_apply(store: RunStore) -> None:
+    result = store.apply_result()
+    print(f"applied:     {len(result.files)} new files in {result.repo}")
+    for file in result.files:
+        print(f"  {file.path} ({file.bytes} bytes)")
 
 
 def _print_record(store: RunStore) -> None:
@@ -342,6 +363,35 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     print(
         f'  qa reject {store.run_id} --gate diff --by <your-name> --note "<reason>"'
     )
+    print("after approving the diff, write it into the repository:")
+    print(f"  qa apply {store.run_id} --repo <path-to-project-a>")
+    return 0
+
+
+def _cmd_apply(args: argparse.Namespace) -> int:
+    repo_path = args.repo
+    if repo_path is None:
+        env_path = os.environ.get("QA_REPO_PATH")
+        if not env_path:
+            raise ApplyError(
+                "pass --repo or set QA_REPO_PATH to the repository under test"
+            )
+        repo_path = Path(env_path)
+
+    reader = RepoReader(repo_path)
+    store = RunStore.load(args.runs_dir, args.run_id)
+    try:
+        apply_diff(store, reader)
+    except ApplyError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_apply(store)
+    print()
+    _print_record(store)
+    print()
+    print("the new specs are in the repository; executing them is a later increment.")
     return 0
 
 
@@ -361,6 +411,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path(DIFF_FILE).exists():
         print()
         _print_diff(store)
+    if store.path(APPLY_FILE).exists():
+        print()
+        _print_apply(store)
     return 0
 
 
@@ -395,6 +448,7 @@ def main(argv: list[str] | None = None) -> int:
         AnalyzeError,
         PlanError,
         DiffError,
+        ApplyError,
         ModelError,
         RepoError,
         OSError,
