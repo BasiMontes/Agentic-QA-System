@@ -1,4 +1,4 @@
-from agentic_qa.models import AnalysisOutput, ModelCall, TestPlan
+from agentic_qa.models import AnalysisOutput, ModelCall, DiffProposal, TestPlan
 
 ANALYSIS_PAYLOAD = {
     "requirement": {
@@ -97,3 +97,27 @@ def make_plan(
     selected: tuple[str, ...] = ("SC-1", "SC-2"),
 ) -> TestPlan:
     return TestPlan.model_validate(plan_payload(files, selected))
+
+
+def diff_payload(case_ids: tuple[str, ...] = ("TC-1", "TC-2")) -> dict:
+    return {
+        "files": [
+            {
+                "path": f"tests/e2e/generated/{case_id.lower()}.test.ts",
+                "case_ids": [case_id],
+                "content": (
+                    "import { test, expect } from '@playwright/test';\n\n"
+                    f"test('{case_id}', async ({{ page }}) => {{\n"
+                    "  await page.goto('/');\n"
+                    "  await expect(page).toHaveTitle(/.+/);\n"
+                    "});\n"
+                ),
+            }
+            for case_id in case_ids
+        ],
+        "open_questions": [],
+    }
+
+
+def make_diff(case_ids: tuple[str, ...] = ("TC-1", "TC-2")) -> DiffProposal:
+    return DiffProposal.model_validate(diff_payload(case_ids))

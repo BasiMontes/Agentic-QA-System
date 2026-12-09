@@ -1,8 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from agentic_qa.models import AnalysisOutput, GateDecision, Requirement
+from agentic_qa.models import AnalysisOutput, GateDecision, Requirement, DiffProposal
 from tests.factories import ANALYSIS_PAYLOAD as VALID
+from tests.factories import diff_payload
 
 def test_valid_analysis_is_traceable():
     output = AnalysisOutput.model_validate(VALID)
@@ -59,3 +60,43 @@ def test_pending_gate_cannot_carry_a_decision():
 def test_decided_gate_needs_authorship():
     with pytest.raises(ValidationError, match="needs decided_by"):
         GateDecision(gate="scope", status="approved")
+
+
+def test_generated_file_preserves_source_whitespace():
+    payload = diff_payload(("TC-1",))
+    content = "import { test } from '@playwright/test';\n\ntest('x', () => {\n  //  two spaces\n});"
+    payload["files"][0]["content"] = content
+
+    diff = DiffProposal.model_validate(payload)
+
+    assert diff.files[0].content == content + "\n"
+
+
+def test_generated_files_must_be_new_specs_under_tests_e2e():
+    for path in (
+        "tests/components/ui/GeneratedPage.ts",
+        "tests/e2e/../../escape.test.ts",
+        "/tmp/escape.test.ts",
+        "tests/e2e/generated/spec.ts",
+    ):
+        payload = diff_payload(("TC-1",))
+        payload["files"][0]["path"] = path
+
+        with pytest.raises(ValidationError):
+            DiffProposal.model_validate(payload)
+
+
+def test_a_case_cannot_be_generated_in_two_files():
+    payload = diff_payload(("TC-1",))
+    payload["files"].append(dict(payload["files"][0], path="tests/e2e/generated/other.test.ts"))
+
+    with pytest.raises(ValidationError, match="only one file"):
+        DiffProposal.model_validate(payload)
+
+
+def test_generated_content_cannot_be_blank():
+    payload = diff_payload(("TC-1",))
+    payload["files"][0]["content"] = "  \n\n"
+
+    with pytest.raises(ValidationError, match="needs content"):
+        DiffProposal.model_validate(payload)
