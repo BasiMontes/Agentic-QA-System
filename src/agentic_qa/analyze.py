@@ -54,14 +54,11 @@ def build_system_prompt() -> str:
 
 
 def build_user_prompt(requirement_markdown: str, feedback: str | None = None) -> str:
-    prompt = dedent(
-        f"""\
-        Analyze this requirement document:
-
-        <requirement>
-        {requirement_markdown}
-        </requirement>
-        """
+    prompt = (
+        "Analyze this requirement document:\n\n"
+        "<requirement>\n"
+        f"{requirement_markdown}\n"
+        "</requirement>\n"
     )
     if feedback:
         prompt += (
