@@ -11,11 +11,13 @@ import json
 import os
 import re
 from datetime import datetime, timezone
+from difflib import unified_diff
 from pathlib import Path
 from uuid import uuid4
 
 from .models import (
     AnalysisOutput,
+    DiffProposal,
     GateDecision,
     ModelCall,
     RepoContext,
@@ -31,9 +33,13 @@ RUN_FILE = "run.json"
 INPUT_FILE = "requirement.md"
 RAW_OUTPUT_FILE = "raw_model_output.txt"
 RAW_PLAN_OUTPUT_FILE = "raw_model_output_plan.txt"
+RAW_DIFF_OUTPUT_FILE = "raw_model_output_diff.txt"
 SELECTION_FILE = "selection.json"
 PLAN_FILE = "plan.json"
 REPO_CONTEXT_FILE = "repo_context.json"
+REPO_CONTEXT_DIFF_FILE = "repo_context_diff.json"
+DIFF_FILE = "diff.json"
+DIFF_PATCH_FILE = "diff.patch"
 
 GATE_STATES = {
     "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
@@ -42,6 +48,7 @@ GATE_STATES = {
         "test_plan_approved",
         "test_plan_rejected",
     ),
+    "diff": ("awaiting_diff_approval", "diff_approved", "diff_rejected"),
 }
 
 
@@ -69,6 +76,24 @@ def _write_json(path: Path, payload: object) -> None:
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     os.replace(tmp, path)
+
+
+def render_patch(diff: DiffProposal) -> str:
+    """Render the proposal as a new-file patch a reviewer can apply or read."""
+    chunks: list[str] = []
+    for file in diff.files:
+        chunks.append(f"diff --git a/{file.path} b/{file.path}")
+        chunks.append("new file mode 100644")
+        chunks.extend(
+            unified_diff(
+                [],
+                file.content.splitlines(),
+                fromfile="/dev/null",
+                tofile=f"b/{file.path}",
+                lineterm="",
+            )
+        )
+    return "\n".join(chunks) + "\n"
 
 
 class RunStore:
@@ -135,6 +160,11 @@ class RunStore:
             json.loads(self.path(PLAN_FILE).read_text(encoding="utf-8"))
         )
 
+    def diff(self) -> DiffProposal:
+        return DiffProposal.model_validate(
+            json.loads(self.path(DIFF_FILE).read_text(encoding="utf-8"))
+        )
+
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
         payload = record.model_dump(mode="json")
         payload.update(changes)
@@ -192,6 +222,28 @@ class RunStore:
             calls=record.calls + calls,
         )
 
+    def complete_diff(self, diff: DiffProposal, calls: list[ModelCall]) -> RunRecord:
+        record = self.record()
+        if record.status != "test_plan_approved":
+            raise GateError(
+                f"run {self.run_id} is {record.status}, not test_plan_approved"
+            )
+        _write_json(self.path(DIFF_FILE), diff.model_dump(mode="json"))
+        self.path(DIFF_PATCH_FILE).write_text(render_patch(diff), encoding="utf-8")
+        decisions = self.decisions()
+        if not any(decision.gate == "diff" for decision in decisions):
+            decisions.append(GateDecision(gate="diff", status="pending"))
+            _write_json(
+                self.path(DECISIONS_FILE),
+                [item.model_dump(mode="json") for item in decisions],
+            )
+        return self._save_record(
+            record,
+            status="awaiting_diff_approval",
+            stage="diff",
+            calls=record.calls + calls,
+        )
+
     def fail(
         self, error: str, calls: list[ModelCall], stage: str | None = None
     ) -> RunRecord:
@@ -207,8 +259,8 @@ class RunStore:
     def save_raw_output(self, raw: str, name: str = RAW_OUTPUT_FILE) -> None:
         self.path(name).write_text(raw, encoding="utf-8")
 
-    def save_repo_context(self, context: RepoContext) -> None:
-        _write_json(self.path(REPO_CONTEXT_FILE), context.model_dump(mode="json"))
+    def save_repo_context(self, context: RepoContext, name: str = REPO_CONTEXT_FILE) -> None:
+        _write_json(self.path(name), context.model_dump(mode="json"))
 
     def decide(
         self, gate: str, approved: bool, decided_by: str, note: str | None = None

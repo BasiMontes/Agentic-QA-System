@@ -97,3 +97,33 @@ def test_empty_repository_is_refused(tmp_path):
 def test_missing_root_is_refused(tmp_path):
     with pytest.raises(RepoError, match="repository not found"):
         RepoReader(tmp_path / "nope")
+
+
+def test_validate_new_path_accepts_a_new_spec(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "tests/e2e/menu").mkdir()
+
+    reader = RepoReader(repo)
+
+    assert (
+        reader.validate_new_path("tests/e2e/menu/generated.test.ts")
+        == "tests/e2e/menu/generated.test.ts"
+    )
+
+
+def test_validate_new_path_rejects_existing_files(tmp_path):
+    reader = RepoReader(make_repo(tmp_path))
+
+    with pytest.raises(RepoError, match="already exists"):
+        reader.validate_new_path("tests/e2e/menu.test.ts")
+
+
+def test_validate_new_path_rejects_escapes_and_missing_directories(tmp_path):
+    reader = RepoReader(make_repo(tmp_path))
+
+    with pytest.raises(RepoError, match="invalid repository path"):
+        reader.validate_new_path("../outside.test.ts")
+    with pytest.raises(RepoError, match="directory not found"):
+        reader.validate_new_path("tests/e2e/missing/generated.test.ts")
+    with pytest.raises(RepoError, match="file type not allowed"):
+        reader.validate_new_path("tests/e2e/generated.txt")
