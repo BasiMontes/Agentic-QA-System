@@ -7,6 +7,7 @@ the gate, not the model's quality. A live run uses the model API instead.
 from __future__ import annotations
 
 import json
+import re
 
 DEMO_ANALYSIS = {
     "requirement": {
@@ -131,3 +132,37 @@ DEMO_ANALYSIS = {
 
 def demo_analysis_json() -> str:
     return json.dumps(DEMO_ANALYSIS, ensure_ascii=False)
+
+
+def demo_plan_json(user_prompt: str) -> str:
+    """Offline demo plan: one case per selected scenario, citing the first file.
+
+    It parses the two single-line headers the plan prompt always emits, so the
+    demo stays valid for any selection without calling a model.
+    """
+    selected_match = re.search(r"^SELECTED_SCENARIOS: (.+)$", user_prompt, re.MULTILINE)
+    files_match = re.search(r"^FRAMEWORK_FILES: (.+)$", user_prompt, re.MULTILINE)
+    if not selected_match or not files_match:
+        raise ValueError("the plan prompt is missing its scenario or file header")
+    selected = [item.strip() for item in selected_match.group(1).split(",")]
+    files = [item.strip() for item in files_match.group(1).split(",")]
+    cases = [
+        {
+            "id": f"TC-{index}",
+            "scenario_ref": scenario_id,
+            "title": f"Offline demo case for {scenario_id}",
+            "preconditions": ["The application and its test fixtures are running"],
+            "steps": [
+                "Open the component cited in framework_files",
+                "Execute the scenario through its page object or API component",
+                "Observe the result",
+            ],
+            "data": {},
+            "expected": "The behaviour described by the scenario holds",
+            "framework_files": [files[0]],
+            "automation_notes": "Offline demo output; no model was called.",
+        }
+        for index, scenario_id in enumerate(selected, start=1)
+    ]
+    return json.dumps({"cases": cases, "open_questions": []}, ensure_ascii=False)
+
