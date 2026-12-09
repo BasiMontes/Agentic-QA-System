@@ -1,0 +1,133 @@
+"""Canned analysis for the offline demo (`qa analyze --fake`).
+
+It matches examples/requirement.md on purpose: the demo proves the pipeline and
+the gate, not the model's quality. A live run uses the model API instead.
+"""
+
+from __future__ import annotations
+
+import json
+
+DEMO_ANALYSIS = {
+    "requirement": {
+        "id": "REQ-1",
+        "title": "Allergy-safe weekly menu",
+        "summary": (
+            "The weekly menu excludes the allergens declared in the profile and "
+            "respects the selected diet."
+        ),
+        "acceptance_criteria": [
+            {
+                "id": "AC-1",
+                "text": "Every recipe in the generated menu is free of the declared allergens.",
+            },
+            {
+                "id": "AC-2",
+                "text": "Every recipe in the generated menu respects the selected diet.",
+            },
+            {
+                "id": "AC-3",
+                "text": "A menu generated twice with the same profile and seed is identical.",
+            },
+        ],
+    },
+    "scenarios": {
+        "scenarios": [
+            {
+                "id": "SC-1",
+                "title": "Declared allergen is excluded",
+                "description": (
+                    "Given a profile with one declared allergen, every recipe in the "
+                    "generated week is free of it."
+                ),
+                "requirement_ref": "AC-1",
+                "type": "happy_path",
+                "risk": "high",
+                "rank": 1,
+                "rationale": "Core safety promise; a failure can harm a user.",
+            },
+            {
+                "id": "SC-2",
+                "title": "Undeclared allergens stay available",
+                "description": (
+                    "Declaring one allergen does not remove recipes that contain only "
+                    "other allergens."
+                ),
+                "requirement_ref": "AC-1",
+                "type": "edge",
+                "risk": "medium",
+                "rank": 2,
+                "rationale": "Over-exclusion empties the menu and looks like a bug.",
+            },
+            {
+                "id": "SC-3",
+                "title": "Vegan diet excludes animal products",
+                "description": (
+                    "Given the vegan diet, no recipe in the menu contains meat, fish, "
+                    "egg or dairy."
+                ),
+                "requirement_ref": "AC-2",
+                "type": "happy_path",
+                "risk": "high",
+                "rank": 3,
+                "rationale": "Diet is a hard constraint, not a preference.",
+            },
+            {
+                "id": "SC-4",
+                "title": "Allergen added after onboarding",
+                "description": (
+                    "Adding an allergen after onboarding and regenerating the menu "
+                    "removes recipes with that allergen."
+                ),
+                "requirement_ref": "AC-1",
+                "type": "edge",
+                "risk": "high",
+                "rank": 4,
+                "rationale": "Profiles change; stale data is a common defect source.",
+            },
+            {
+                "id": "SC-5",
+                "title": "Regeneration is deterministic",
+                "description": (
+                    "Generating the menu twice with the same profile and seed returns "
+                    "the same recipes in the same order."
+                ),
+                "requirement_ref": "AC-3",
+                "type": "happy_path",
+                "risk": "low",
+                "rank": 5,
+                "rationale": "Determinism makes failures reproducible.",
+            },
+        ],
+        "assumptions": [
+            {
+                "id": "AS-1",
+                "statement": "Allergens come from the profile saved during onboarding.",
+                "rationale": "The requirement does not name the source of allergens.",
+            },
+            {
+                "id": "AS-2",
+                "statement": "Every recipe carries machine-readable allergen tags.",
+                "rationale": "AC-1 cannot be verified otherwise.",
+            },
+        ],
+        "ambiguities": [
+            {
+                "id": "AM-1",
+                "question": "Does exclusion apply to traces ('may contain') or only listed ingredients?",
+                "impact": "high",
+                "blocking": True,
+            },
+            {
+                "id": "AM-2",
+                "question": "When a diet and an allergen conflict, which one wins?",
+                "impact": "medium",
+                "blocking": False,
+            },
+        ],
+    },
+}
+
+
+def demo_analysis_json() -> str:
+    return json.dumps(DEMO_ANALYSIS, ensure_ascii=False)
