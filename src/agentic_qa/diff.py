@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from .analyze import strip_code_fence
 from .artifacts import RAW_DIFF_OUTPUT_FILE, REPO_CONTEXT_DIFF_FILE, RunStore
-from .llm import ModelClient, ModelError
+from .llm import ModelClient, ModelError, account_call
 from .models import DiffProposal, ModelCall, TestPlan
 from .repo import RepoBundle, RepoError, RepoReader
 
@@ -200,18 +200,13 @@ def generate_diff(
             store.fail(str(exc), record.calls + calls, stage="diff")
             raise DiffError(str(exc)) from exc
         latency_ms = int((time.perf_counter() - started) * 1000)
-        cost = (
-            response.prompt_tokens * input_price_per_1m
-            + response.completion_tokens * output_price_per_1m
-        ) / 1_000_000
         calls.append(
-            ModelCall(
-                provider=client.provider,
-                model=client.model,
-                prompt_tokens=response.prompt_tokens,
-                completion_tokens=response.completion_tokens,
-                cost_usd=cost,
+            account_call(
+                client,
+                response,
                 latency_ms=latency_ms,
+                input_price_per_1m=input_price_per_1m,
+                output_price_per_1m=output_price_per_1m,
             )
         )
 
