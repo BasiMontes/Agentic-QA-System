@@ -71,7 +71,7 @@ def test_missing_run_is_a_clean_error(tmp_path, capsys):
 
 def make_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
-    (repo / "tests/components/ui").mkdir(parents=True)
+    (repo / "tests/components/ui").mkdir(parents=True, exist_ok=True)
     (repo / "package.json").write_text('{"name": "app"}')
     (repo / "tests/components/ui/UiBase.ts").write_text("export class UiBase {}")
     return repo
@@ -126,3 +126,66 @@ def test_plan_before_selection_is_a_clean_error(tmp_path, capsys):
     ) == 1
 
     assert "not scenarios_selected" in capsys.readouterr().err
+
+
+def approved_plan(tmp_path: Path) -> Path:
+    runs = run_demo(tmp_path)
+    assert main(
+        ["approve", "r1", "--gate", "scope", "--by", "ana", "--note", "resolved",
+         "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["select", "r1", "--scenarios", "SC-1, SC-3", "--by", "ana",
+         "--runs-dir", str(runs)]
+    ) == 0
+    repo = make_repo(tmp_path)
+    assert main(
+        ["plan", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["approve", "r1", "--gate", "test_plan", "--by", "ana", "--runs-dir", str(runs)]
+    ) == 0
+    return runs
+
+
+def test_generate_then_approve_diff_offline(tmp_path, capsys):
+    runs = approved_plan(tmp_path)
+    capsys.readouterr()
+    repo = make_repo(tmp_path)
+
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    out = capsys.readouterr().out
+    assert "diff:        2 new files" in out
+    assert "tests/e2e/generated/tc-1.test.ts — cases TC-1" in out
+    assert "diff.patch" in out
+    assert (runs / "r1" / "diff.patch").exists()
+
+    assert main(
+        ["approve", "r1", "--gate", "diff", "--by", "ana", "--runs-dir", str(runs)]
+    ) == 0
+    assert "diff gate approved by ana" in capsys.readouterr().out
+
+    assert main(["status", "r1", "--runs-dir", str(runs)]) == 0
+    status_out = capsys.readouterr().out
+    assert "status:  diff_approved" in status_out
+    assert "gate:    diff = approved by ana" in status_out
+    assert "tests/e2e/generated/tc-2.test.ts" in status_out
+
+
+def test_generate_before_plan_approval_is_a_clean_error(tmp_path, capsys):
+    runs = run_demo(tmp_path)
+    capsys.readouterr()
+    assert main(
+        ["approve", "r1", "--gate", "scope", "--by", "ana", "--note", "resolved",
+         "--runs-dir", str(runs)]
+    ) == 0
+    capsys.readouterr()
+    repo = make_repo(tmp_path)
+
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 1
+
+    assert "not test_plan_approved" in capsys.readouterr().err

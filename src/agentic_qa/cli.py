@@ -15,13 +15,16 @@ from dotenv import load_dotenv
 
 from .analyze import AnalyzeError, analyze
 from .artifacts import (
+    DIFF_FILE,
+    DIFF_PATCH_FILE,
     PLAN_FILE,
     SELECTION_FILE,
     GateError,
     RunStore,
     RunStoreError,
 )
-from .demo import demo_analysis_json, demo_plan_json
+from .demo import demo_analysis_json, demo_diff_json, demo_plan_json
+from .diff import DiffError, generate_diff
 from .llm import ModelClient, ModelError, ModelResponse, OpenAICompatibleClient
 from .plan import PlanError, plan_test_cases
 from .repo import RepoError, RepoReader
@@ -43,6 +46,14 @@ class _DemoPlanClient:
 
     def complete_json(self, system: str, user: str) -> ModelResponse:
         return ModelResponse(text=demo_plan_json(user))
+
+
+class _DemoDiffClient:
+    provider = "offline-demo"
+    model = "canned-diff"
+
+    def complete_json(self, system: str, user: str) -> ModelResponse:
+        return ModelResponse(text=demo_diff_json(user))
 
 
 def _env_float(name: str) -> float:
@@ -95,6 +106,21 @@ def build_parser() -> argparse.ArgumentParser:
     plan_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     plan_cmd.set_defaults(func=_cmd_plan)
 
+    generate_cmd = sub.add_parser(
+        "generate", help="stage 4: propose a Playwright diff for an approved plan"
+    )
+    generate_cmd.add_argument("run_id")
+    generate_cmd.add_argument(
+        "--repo",
+        type=Path,
+        help="read-only path to the repository under test (or QA_REPO_PATH)",
+    )
+    generate_cmd.add_argument(
+        "--fake", action="store_true", help="offline demo: canned diff output"
+    )
+    generate_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    generate_cmd.set_defaults(func=_cmd_generate)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -103,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, func in (("approve", _cmd_approve), ("reject", _cmd_reject)):
         gate_cmd = sub.add_parser(name, help=f"{name} a gate")
         gate_cmd.add_argument("run_id")
-        gate_cmd.add_argument("--gate", required=True, choices=("scope", "test_plan"))
+        gate_cmd.add_argument("--gate", required=True, choices=("scope", "test_plan", "diff"))
         gate_cmd.add_argument("--by", required=True, help="who makes the decision")
         gate_cmd.add_argument("--note", help="why (required to reject)")
         gate_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -140,6 +166,16 @@ def _print_plan(store: RunStore) -> None:
         files = ", ".join(case.framework_files)
         print(f"  {case.id} [{case.scenario_ref}] {case.title} — {files}")
     for question in plan.open_questions:
+        print(f"open question: {question}")
+
+
+def _print_diff(store: RunStore) -> None:
+    diff = store.diff()
+    print(f"diff:        {len(diff.files)} new files")
+    for file in diff.files:
+        print(f"  {file.path} — cases {', '.join(file.case_ids)}")
+    print(f"patch:       {store.path(DIFF_PATCH_FILE)}")
+    for question in diff.open_questions:
         print(f"open question: {question}")
 
 
@@ -260,6 +296,52 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         f'  qa reject {store.run_id} --gate test_plan --by <your-name> '
         '--note "<reason>"'
     )
+    print("after approving the plan, propose the Playwright diff:")
+    print(f"  qa generate {store.run_id} --repo <path-to-project-a>")
+    return 0
+
+
+def _cmd_generate(args: argparse.Namespace) -> int:
+    repo_path = args.repo
+    if repo_path is None:
+        env_path = os.environ.get("QA_REPO_PATH")
+        if not env_path:
+            raise DiffError(
+                "pass --repo or set QA_REPO_PATH to the repository under test"
+            )
+        repo_path = Path(env_path)
+
+    reader = RepoReader(repo_path)
+    client: ModelClient
+    client = _DemoDiffClient() if args.fake else OpenAICompatibleClient.from_env()
+    store = RunStore.load(args.runs_dir, args.run_id)
+    status = store.record().status
+    if status != "test_plan_approved":
+        raise DiffError(f"run {store.run_id} is {status}, not test_plan_approved")
+
+    try:
+        generate_diff(
+            store,
+            reader,
+            client,
+            input_price_per_1m=_env_float("QA_PRICE_INPUT_PER_1M"),
+            output_price_per_1m=_env_float("QA_PRICE_OUTPUT_PER_1M"),
+        )
+    except DiffError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_diff(store)
+    print()
+    _print_record(store)
+    print()
+    print("next: review the patch, then")
+    print(f"  qa approve {store.run_id} --gate diff --by <your-name>")
+    print("or")
+    print(
+        f'  qa reject {store.run_id} --gate diff --by <your-name> --note "<reason>"'
+    )
     return 0
 
 
@@ -276,6 +358,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path(PLAN_FILE).exists():
         print()
         _print_plan(store)
+    if store.path(DIFF_FILE).exists():
+        print()
+        _print_diff(store)
     return 0
 
 
@@ -304,7 +389,16 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except (RunStoreError, GateError, AnalyzeError, PlanError, ModelError, RepoError, OSError) as exc:
+    except (
+        RunStoreError,
+        GateError,
+        AnalyzeError,
+        PlanError,
+        DiffError,
+        ModelError,
+        RepoError,
+        OSError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
