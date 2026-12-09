@@ -13,6 +13,8 @@ from typing import Protocol
 
 import httpx
 
+from .models import ModelCall
+
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4.1-mini"
 
@@ -33,6 +35,29 @@ class ModelClient(Protocol):
     model: str
 
     def complete_json(self, system: str, user: str) -> ModelResponse: ...
+
+
+def account_call(
+    client: ModelClient,
+    response: ModelResponse,
+    *,
+    latency_ms: int,
+    input_price_per_1m: float,
+    output_price_per_1m: float,
+) -> ModelCall:
+    """Turn a model response and its latency into the audited call record."""
+    cost = (
+        response.prompt_tokens * input_price_per_1m
+        + response.completion_tokens * output_price_per_1m
+    ) / 1_000_000
+    return ModelCall(
+        provider=client.provider,
+        model=client.model,
+        prompt_tokens=response.prompt_tokens,
+        completion_tokens=response.completion_tokens,
+        cost_usd=cost,
+        latency_ms=latency_ms,
+    )
 
 
 class OpenAICompatibleClient:

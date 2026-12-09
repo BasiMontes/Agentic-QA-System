@@ -62,3 +62,26 @@ def test_unexpected_payload_becomes_model_error(monkeypatch):
 
     with pytest.raises(ModelError, match="unexpected model response"):
         client.complete_json("system", "user")
+
+
+def test_account_call_records_tokens_cost_and_latency():
+    from agentic_qa.llm import ModelResponse, account_call
+
+    class Client:
+        provider = "fake"
+        model = "m1"
+
+        def complete_json(self, system, user):
+            raise AssertionError("not called")
+
+    call = account_call(
+        Client(),
+        ModelResponse(text="{}", prompt_tokens=1_000_000, completion_tokens=500_000),
+        latency_ms=1234,
+        input_price_per_1m=1.50,
+        output_price_per_1m=7.50,
+    )
+
+    assert call.provider == "fake"
+    assert call.cost_usd == pytest.approx(5.25)
+    assert call.latency_ms == 1234
