@@ -8,6 +8,7 @@ traceability is enforced here instead of in a prompt.
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -32,6 +33,9 @@ RunStatus = Literal[
     "awaiting_test_plan_approval",
     "test_plan_approved",
     "test_plan_rejected",
+    "awaiting_diff_approval",
+    "diff_approved",
+    "diff_rejected",
     "failed",
 ]
 
@@ -170,6 +174,57 @@ class RepoContext(StrictModel):
     total_chars: int = Field(ge=0)
 
 
+class GeneratedFile(StrictModel):
+    """One proposed Playwright spec file. Content is source code, not prose."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    path: str = Field(pattern=r"^tests/e2e/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\.test\.ts$")
+    case_ids: list[str] = Field(min_length=1)
+    content: str = Field(min_length=1)
+
+    @field_validator("path")
+    @classmethod
+    def _path_stays_inside(cls, path: str) -> str:
+        if ".." in PurePosixPath(path).parts:
+            raise ValueError(f"path traversal in generated file: {path!r}")
+        return path
+
+    @field_validator("case_ids")
+    @classmethod
+    def _case_ids_are_valid(cls, ids: list[str]) -> list[str]:
+        if len(ids) != len(set(ids)):
+            raise ValueError("case ids must be unique within a generated file")
+        for case_id in ids:
+            if not case_id.startswith("TC-") or not case_id[3:].isdigit():
+                raise ValueError(f"invalid test case id: {case_id!r}")
+        return ids
+
+    @field_validator("content")
+    @classmethod
+    def _source_shape(cls, content: str) -> str:
+        if not content.strip():
+            raise ValueError("a generated file needs content")
+        return content.strip("\n") + "\n"
+
+
+class DiffProposal(StrictModel):
+    """A reviewable proposal. Nothing here has been written to the repository."""
+
+    files: list[GeneratedFile] = Field(min_length=1)
+    open_questions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_file_per_case(self) -> DiffProposal:
+        paths = [file.path for file in self.files]
+        if len(paths) != len(set(paths)):
+            raise ValueError("generated file paths must be unique")
+        case_ids = [case_id for file in self.files for case_id in file.case_ids]
+        if len(case_ids) != len(set(case_ids)):
+            raise ValueError("a test case may be generated in only one file")
+        return self
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -198,7 +253,7 @@ class GateDecision(StrictModel):
 
 class RunRecord(StrictModel):
     run_id: str
-    stage: Literal["analyze", "plan"] = "analyze"
+    stage: Literal["analyze", "plan", "diff"] = "analyze"
     status: RunStatus = "running"
     created_at: datetime
     updated_at: datetime
