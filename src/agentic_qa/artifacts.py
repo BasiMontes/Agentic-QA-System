@@ -105,7 +105,10 @@ class RunStore:
         )
 
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
-        updated = record.model_copy(update={"updated_at": _now(), **changes})
+        payload = record.model_dump(mode="json")
+        payload.update(changes)
+        payload["updated_at"] = _now().isoformat()
+        updated = RunRecord.model_validate(payload)
         _write_json(self.path(RUN_FILE), updated.model_dump(mode="json"))
         return updated
 
@@ -135,6 +138,18 @@ class RunStore:
             )
         if not approved and not note:
             raise GateError("a rejected gate needs a note explaining why")
+        if approved and not note:
+            blocking = [
+                ambiguity
+                for ambiguity in self.analysis().scenarios.ambiguities
+                if ambiguity.blocking
+            ]
+            if blocking:
+                ids = ", ".join(ambiguity.id for ambiguity in blocking)
+                raise GateError(
+                    f"this run has blocking ambiguities ({ids}); "
+                    "approve with --note recording how they were resolved"
+                )
 
         decision = GateDecision(
             gate="scope",
