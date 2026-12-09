@@ -90,6 +90,27 @@ class RepoReader:
         return sorted(set(found))
 
     def read(self, relative: str) -> str:
+        target = self._resolve(relative)
+        if not target.is_file():
+            raise RepoError(f"file not found: {relative!r}")
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    def validate_new_path(self, relative: str) -> str:
+        """Accept a repository-relative path only if writing it would be safe.
+
+        This method does not write. It is the single place that decides whether
+        a proposed file may live in the repository, so the diff stage and the
+        eventual apply step share the same sandbox rules.
+        """
+        target = self._resolve(relative)
+        if target.exists():
+            raise RepoError(f"file already exists: {relative!r}")
+        if not target.parent.is_dir():
+            parent = target.parent.relative_to(self.root).as_posix()
+            raise RepoError(f"directory not found: {parent!r}")
+        return target.relative_to(self.root).as_posix()
+
+    def _resolve(self, relative: str) -> Path:
         pure = PurePosixPath(str(relative).replace("\\", "/"))
         if pure.is_absolute() or ".." in pure.parts or not pure.parts:
             raise RepoError(f"invalid repository path: {relative!r}")
@@ -98,9 +119,7 @@ class RepoReader:
             raise RepoError(f"path escapes the repository: {relative!r}")
         if target.suffix.lower() not in ALLOWED_SUFFIXES:
             raise RepoError(f"file type not allowed: {relative!r}")
-        if not target.is_file():
-            raise RepoError(f"file not found: {relative!r}")
-        return target.read_text(encoding="utf-8", errors="replace")
+        return target
 
     def framework_context(self) -> RepoBundle:
         available = set(self.files())

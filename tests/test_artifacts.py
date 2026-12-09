@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from agentic_qa.artifacts import GateError, RunStore, RunStoreError
-from tests.factories import analysis_output, make_plan, model_calls
+from tests.factories import analysis_output, make_diff, make_plan, model_calls
 
 REQUIREMENT = "# REQ-1 Allergy-safe weekly menu\n\n## Acceptance criteria\n- AC-1 ..."
 
@@ -147,3 +147,51 @@ def test_plan_needs_a_selection_first(tmp_path: Path):
 
     with pytest.raises(GateError, match="not scenarios_selected"):
         store.complete_plan(make_plan(), model_calls())
+
+
+def planned_store(tmp_path: Path) -> RunStore:
+    store = approved_store(tmp_path)
+    store.select(["SC-1"], decided_by="ana")
+    store.complete_plan(make_plan(selected=("SC-1",)), model_calls())
+    store.decide("test_plan", approved=True, decided_by="ana")
+    return store
+
+
+def test_diff_needs_an_approved_plan(tmp_path: Path):
+    store = approved_store(tmp_path)
+    store.select(["SC-1"], decided_by="ana")
+
+    with pytest.raises(GateError, match="not test_plan_approved"):
+        store.complete_diff(make_diff(("TC-1",)), model_calls())
+
+
+def test_diff_is_stored_as_an_artifact_and_a_patch(tmp_path: Path):
+    store = planned_store(tmp_path)
+
+    store.complete_diff(make_diff(("TC-1",)), model_calls())
+
+    record = store.record()
+    assert record.status == "awaiting_diff_approval"
+    assert record.stage == "diff"
+    assert len(record.calls) == 3
+    assert store.diff().files[0].case_ids == ["TC-1"]
+    patch = (store.dir / "diff.patch").read_text()
+    assert "diff --git a/tests/e2e/generated/tc-1.test.ts" in patch
+    assert "new file mode 100644" in patch
+    assert '@@ -0,0 +1,' in patch
+    assert [(d.gate, d.status) for d in store.decisions()] == [
+        ("scope", "approved"),
+        ("test_plan", "approved"),
+        ("diff", "pending"),
+    ]
+
+    store.decide("diff", approved=True, decided_by="ana")
+    assert store.record().status == "diff_approved"
+
+
+def test_a_rejected_diff_needs_a_note(tmp_path: Path):
+    store = planned_store(tmp_path)
+    store.complete_diff(make_diff(("TC-1",)), model_calls())
+
+    with pytest.raises(GateError, match="needs a note"):
+        store.decide("diff", approved=False, decided_by="ana")
