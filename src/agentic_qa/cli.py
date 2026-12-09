@@ -14,9 +14,17 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .analyze import AnalyzeError, analyze
-from .artifacts import GateError, RunStore, RunStoreError
-from .demo import demo_analysis_json
+from .artifacts import (
+    PLAN_FILE,
+    SELECTION_FILE,
+    GateError,
+    RunStore,
+    RunStoreError,
+)
+from .demo import demo_analysis_json, demo_plan_json
 from .llm import ModelClient, ModelError, ModelResponse, OpenAICompatibleClient
+from .plan import PlanError, plan_test_cases
+from .repo import RepoError, RepoReader
 
 DEFAULT_RUNS_DIR = Path("runs")
 
@@ -27,6 +35,14 @@ class _DemoClient:
 
     def complete_json(self, system: str, user: str) -> ModelResponse:
         return ModelResponse(text=demo_analysis_json())
+
+
+class _DemoPlanClient:
+    provider = "offline-demo"
+    model = "canned-plan"
+
+    def complete_json(self, system: str, user: str) -> ModelResponse:
+        return ModelResponse(text=demo_plan_json(user))
 
 
 def _env_float(name: str) -> float:
@@ -52,14 +68,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze_cmd.set_defaults(func=_cmd_analyze)
 
+    select_cmd = sub.add_parser(
+        "select", help="stage 2: choose the scenarios worth automating"
+    )
+    select_cmd.add_argument("run_id")
+    select_cmd.add_argument(
+        "--scenarios", required=True, help="comma-separated ids, e.g. SC-1,SC-3"
+    )
+    select_cmd.add_argument("--by", required=True, help="who makes the decision")
+    select_cmd.add_argument("--note", help="why these scenarios and not others")
+    select_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    select_cmd.set_defaults(func=_cmd_select)
+
+    plan_cmd = sub.add_parser(
+        "plan", help="stage 3: propose a test plan that reuses Project A"
+    )
+    plan_cmd.add_argument("run_id")
+    plan_cmd.add_argument(
+        "--repo",
+        type=Path,
+        help="read-only path to the repository under test (or QA_REPO_PATH)",
+    )
+    plan_cmd.add_argument(
+        "--fake", action="store_true", help="offline demo: canned plan output"
+    )
+    plan_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    plan_cmd.set_defaults(func=_cmd_plan)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     status_cmd.set_defaults(func=_cmd_status)
 
     for name, func in (("approve", _cmd_approve), ("reject", _cmd_reject)):
-        gate_cmd = sub.add_parser(name, help=f"{name} the scope gate")
+        gate_cmd = sub.add_parser(name, help=f"{name} a gate")
         gate_cmd.add_argument("run_id")
+        gate_cmd.add_argument("--gate", required=True, choices=("scope", "test_plan"))
         gate_cmd.add_argument("--by", required=True, help="who makes the decision")
         gate_cmd.add_argument("--note", help="why (required to reject)")
         gate_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -87,6 +131,16 @@ def _print_analysis(store: RunStore) -> None:
         print(f"ambiguity:   {ambiguity.id} ({flag}) {ambiguity.question}")
     if blocking:
         print("resolve the blocking ambiguities before approving the scope.")
+
+
+def _print_plan(store: RunStore) -> None:
+    plan = store.plan()
+    print(f"test plan:   {len(plan.cases)} cases")
+    for case in plan.cases:
+        files = ", ".join(case.framework_files)
+        print(f"  {case.id} [{case.scenario_ref}] {case.title} — {files}")
+    for question in plan.open_questions:
+        print(f"open question: {question}")
 
 
 def _print_record(store: RunStore) -> None:
@@ -135,11 +189,77 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     print()
     print("next: review the scenario list, then")
     if any(a.blocking for a in store.analysis().scenarios.ambiguities):
-        print(f'  qa approve {store.run_id} --by <your-name> --note "<resolution>"')
+        print(
+            f'  qa approve {store.run_id} --gate scope --by <your-name> '
+            '--note "<resolution>"'
+        )
     else:
-        print(f"  qa approve {store.run_id} --by <your-name>")
+        print(f"  qa approve {store.run_id} --gate scope --by <your-name>")
     print("or")
-    print(f'  qa reject {store.run_id} --by <your-name> --note "<reason>"')
+    print(
+        f'  qa reject {store.run_id} --gate scope --by <your-name> --note "<reason>"'
+    )
+    print("after approving the scope, select the scenarios worth automating:")
+    print(f"  qa select {store.run_id} --scenarios SC-1,SC-2 --by <your-name>")
+    return 0
+
+
+def _cmd_select(args: argparse.Namespace) -> int:
+    store = RunStore.load(args.runs_dir, args.run_id)
+    selected = [
+        part.strip().upper() for part in args.scenarios.split(",") if part.strip()
+    ]
+    selection = store.select(selected, decided_by=args.by, note=args.note)
+    print(
+        f"run {store.run_id}: selected {', '.join(selection.selected)} "
+        f"by {selection.decided_by}"
+    )
+    print("next: propose a test plan with")
+    print(f"  qa plan {store.run_id} --repo <path-to-project-a>")
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    repo_path = args.repo
+    if repo_path is None:
+        env_path = os.environ.get("QA_REPO_PATH")
+        if not env_path:
+            raise PlanError("pass --repo or set QA_REPO_PATH to the repository under test")
+        repo_path = Path(env_path)
+
+    reader = RepoReader(repo_path)
+    client: ModelClient
+    client = _DemoPlanClient() if args.fake else OpenAICompatibleClient.from_env()
+    store = RunStore.load(args.runs_dir, args.run_id)
+    if store.record().status != "scenarios_selected":
+        raise PlanError(
+            f"run {store.run_id} is {store.record().status}, not scenarios_selected"
+        )
+
+    try:
+        plan_test_cases(
+            store,
+            reader,
+            client,
+            input_price_per_1m=_env_float("QA_PRICE_INPUT_PER_1M"),
+            output_price_per_1m=_env_float("QA_PRICE_OUTPUT_PER_1M"),
+        )
+    except PlanError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_plan(store)
+    print()
+    _print_record(store)
+    print()
+    print("next: review the plan, then")
+    print(f"  qa approve {store.run_id} --gate test_plan --by <your-name>")
+    print("or")
+    print(
+        f'  qa reject {store.run_id} --gate test_plan --by <your-name> '
+        '--note "<reason>"'
+    )
     return 0
 
 
@@ -149,15 +269,25 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path("analysis.json").exists():
         print()
         _print_analysis(store)
+    if store.path(SELECTION_FILE).exists():
+        selection = store.selection()
+        print()
+        print(f"selected:    {', '.join(selection.selected)} by {selection.decided_by}")
+    if store.path(PLAN_FILE).exists():
+        print()
+        _print_plan(store)
     return 0
 
 
 def _decision(args: argparse.Namespace, approved: bool) -> int:
     store = RunStore.load(args.runs_dir, args.run_id)
     decision = store.decide(
-        "scope", approved=approved, decided_by=args.by, note=args.note
+        args.gate, approved=approved, decided_by=args.by, note=args.note
     )
-    print(f"run {store.run_id}: scope gate {decision.status} by {decision.decided_by}")
+    print(
+        f"run {store.run_id}: {decision.gate} gate {decision.status} "
+        f"by {decision.decided_by}"
+    )
     return 0
 
 
@@ -174,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except (RunStoreError, GateError, AnalyzeError, ModelError, OSError) as exc:
+    except (RunStoreError, GateError, AnalyzeError, PlanError, ModelError, RepoError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
