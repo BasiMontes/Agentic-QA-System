@@ -166,3 +166,31 @@ def demo_plan_json(user_prompt: str) -> str:
     ]
     return json.dumps({"cases": cases, "open_questions": []}, ensure_ascii=False)
 
+
+def demo_diff_json(user_prompt: str) -> str:
+    """Offline demo diff: one new spec per plan case, valid Playwright TypeScript.
+
+    It only reads the `TEST_CASES` header, so the demo works for any plan
+    without calling a model. The content is deliberately minimal: the real
+    prompt asks the model to reuse the repository's page objects.
+    """
+    cases_match = re.search(r"^TEST_CASES: (.+)$", user_prompt, re.MULTILINE)
+    if not cases_match:
+        raise ValueError("the diff prompt is missing its TEST_CASES header")
+    case_ids = [item.strip() for item in cases_match.group(1).split(",")]
+    files = [
+        {
+            "path": f"tests/e2e/generated/{case_id.lower()}.test.ts",
+            "case_ids": [case_id],
+            "content": (
+                "import { test, expect } from '@playwright/test';\n\n"
+                f"test('{case_id}', async ({{ page }}) => {{\n"
+                "  await page.goto('/');\n"
+                "  await expect(page).toHaveTitle(/.+/);\n"
+                "});\n"
+            ),
+        }
+        for case_id in case_ids
+    ]
+    return json.dumps({"files": files, "open_questions": []}, ensure_ascii=False)
+
