@@ -1,0 +1,154 @@
+"""Run artifact store.
+
+The agent's memory is the artifact store, not the chat history. Every run owns
+a directory whose name is validated (no path traversal) and whose files are
+written atomically, so a crash never leaves a half-written contract.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from .models import AnalysisOutput, GateDecision, ModelCall, RunRecord
+
+RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+ANALYSIS_FILE = "analysis.json"
+DECISIONS_FILE = "decisions.json"
+RUN_FILE = "run.json"
+INPUT_FILE = "requirement.md"
+RAW_OUTPUT_FILE = "raw_model_output.txt"
+
+
+class RunStoreError(RuntimeError):
+    pass
+
+
+class GateError(RuntimeError):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _validate_run_id(run_id: str) -> str:
+    if not RUN_ID_PATTERN.match(run_id) or ".." in run_id:
+        raise RunStoreError(f"invalid run id: {run_id!r}")
+    return run_id
+
+
+def _write_json(path: Path, payload: object) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    os.replace(tmp, path)
+
+
+class RunStore:
+    def __init__(self, root: Path, run_id: str) -> None:
+        self.root = Path(root)
+        self.run_id = _validate_run_id(run_id)
+        self.dir = self.root / self.run_id
+
+    @classmethod
+    def create(cls, root: Path, run_id: str | None = None) -> RunStore:
+        run_id = run_id or (
+            _now().strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:6]
+        )
+        store = cls(root, run_id)
+        if store.dir.exists():
+            raise RunStoreError(f"run already exists: {run_id}")
+        store.dir.mkdir(parents=True)
+        return store
+
+    @classmethod
+    def load(cls, root: Path, run_id: str) -> RunStore:
+        store = cls(root, run_id)
+        if not store.dir.is_dir():
+            raise RunStoreError(f"run not found: {run_id}")
+        return store
+
+    def path(self, name: str) -> Path:
+        return self.dir / name
+
+    def start(self, requirement_markdown: str) -> RunRecord:
+        self.path(INPUT_FILE).write_text(requirement_markdown, encoding="utf-8")
+        now = _now()
+        record = RunRecord(
+            run_id=self.run_id, status="running", created_at=now, updated_at=now
+        )
+        _write_json(self.path(RUN_FILE), record.model_dump(mode="json"))
+        _write_json(
+            self.path(DECISIONS_FILE),
+            [GateDecision(gate="scope", status="pending").model_dump(mode="json")],
+        )
+        return record
+
+    def record(self) -> RunRecord:
+        return RunRecord.model_validate(
+            json.loads(self.path(RUN_FILE).read_text(encoding="utf-8"))
+        )
+
+    def decisions(self) -> list[GateDecision]:
+        raw = json.loads(self.path(DECISIONS_FILE).read_text(encoding="utf-8"))
+        return [GateDecision.model_validate(item) for item in raw]
+
+    def analysis(self) -> AnalysisOutput:
+        return AnalysisOutput.model_validate(
+            json.loads(self.path(ANALYSIS_FILE).read_text(encoding="utf-8"))
+        )
+
+    def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
+        updated = record.model_copy(update={"updated_at": _now(), **changes})
+        _write_json(self.path(RUN_FILE), updated.model_dump(mode="json"))
+        return updated
+
+    def complete_analysis(
+        self, output: AnalysisOutput, calls: list[ModelCall]
+    ) -> RunRecord:
+        _write_json(self.path(ANALYSIS_FILE), output.model_dump(mode="json"))
+        return self._save_record(
+            self.record(), status="awaiting_scope_approval", calls=calls
+        )
+
+    def fail(self, error: str, calls: list[ModelCall]) -> RunRecord:
+        return self._save_record(self.record(), status="failed", calls=calls, error=error)
+
+    def save_raw_output(self, raw: str) -> None:
+        self.path(RAW_OUTPUT_FILE).write_text(raw, encoding="utf-8")
+
+    def decide(
+        self, gate: str, approved: bool, decided_by: str, note: str | None = None
+    ) -> GateDecision:
+        if gate != "scope":
+            raise GateError(f"gate {gate!r} is not reached by the analyze stage")
+        record = self.record()
+        if record.status != "awaiting_scope_approval":
+            raise GateError(
+                f"run {self.run_id} is {record.status}, not awaiting scope approval"
+            )
+        if not approved and not note:
+            raise GateError("a rejected gate needs a note explaining why")
+
+        decision = GateDecision(
+            gate="scope",
+            status="approved" if approved else "rejected",
+            decided_by=decided_by,
+            decided_at=_now(),
+            note=note,
+        )
+        decisions = [decision if item.gate == "scope" else item for item in self.decisions()]
+        _write_json(
+            self.path(DECISIONS_FILE),
+            [item.model_dump(mode="json") for item in decisions],
+        )
+        self._save_record(
+            record, status="scope_approved" if approved else "scope_rejected"
+        )
+        return decision
