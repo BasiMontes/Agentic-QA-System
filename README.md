@@ -1,12 +1,15 @@
 # Agentic QA System
 
-Increment 1 of Project B: **requirement → traceable scenario list**, with typed
-contracts, artifacts on disk and a human gate before anything else happens.
+Increments 1–2 of Project B: a gated workflow from a requirement to a test
+plan. Typed contracts, artifacts on disk, a human gate at every stop, and
+read-only access to the repository under test.
 
-This is not a chatbot that writes tests. It is one stage of a workflow: a typed
-input, a typed output, a stop condition.
+This is not a chatbot that writes tests. It is a workflow: each stage has a
+typed input, a typed output and a stop condition.
 
-## What this increment does
+## What works
+
+### Stage 1 — requirement to scenario list
 
 `qa analyze` reads a Markdown requirement with acceptance criteria and writes a
 run directory:
@@ -14,14 +17,38 @@ run directory:
 | File | Content |
 |---|---|
 | `requirement.md` | immutable copy of the input |
-| `analysis.json` | requirement, acceptance criteria, ranked scenarios, assumptions and ambiguities, all validated by Pydantic |
-| `decisions.json` | the `scope` gate, `pending` until a human decides |
+| `analysis.json` | requirement, acceptance criteria, ranked scenarios, assumptions and ambiguities |
+| `decisions.json` | gate decisions with author, timestamp and note |
 | `run.json` | status, model calls, tokens, cost and latency per call |
 | `raw_model_output.txt` | only when the model reply never validated |
 
 Every scenario references an acceptance criterion that exists in the same
-artifact. The run stops at `awaiting_scope_approval`; `qa approve` or `qa
-reject` records the decision. No code generation, no repository writes.
+artifact. The run stops at `awaiting_scope_approval`.
+
+### Stage 2 — scenario selection (human)
+
+`qa select` records which scenarios are worth automating. It only works after
+the scope gate is approved, and it rejects ids that do not exist in the run.
+The selection is an artifact (`selection.json`), not a chat message.
+
+### Stage 3 — test plan that reuses Project A
+
+`qa plan` reads a bounded, read-only bundle of the repository under test
+(config, KATA components, existing specs) and proposes test cases:
+
+| File | Content |
+|---|---|
+| `repo_context.json` | the exact files the model was allowed to read |
+| `plan.json` | cases with preconditions, steps, data, expected result and cited framework files |
+| `raw_model_output_plan.txt` | only when the plan never validated |
+
+Two rules are checked in code:
+
+- Every selected scenario has at least one case, and no unselected scenario is referenced.
+- Every `framework_files` path was actually read by the sandboxed reader.
+
+The run stops at `awaiting_test_plan_approval`. No code is generated and
+nothing is written to Project A.
 
 ## Quickstart
 
@@ -30,11 +57,13 @@ Requires [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 
-# Offline demo: canned analysis of examples/requirement.md, no API key needed
+# Offline demo: canned analysis and plan, no API key needed
 uv run qa analyze examples/requirement.md --fake --run-id demo-001
-
+uv run qa approve demo-001 --gate scope --by your-name --note "traces included"
+uv run qa select demo-001 --scenarios SC-1,SC-3 --by your-name
+uv run qa plan demo-001 --repo ~/fresco-qa --fake
 uv run qa status demo-001
-uv run qa approve demo-001 --by your-name --note "traces included"
+uv run qa approve demo-001 --gate test_plan --by your-name
 ```
 
 Live run against a model API:
@@ -44,19 +73,23 @@ cp .env.example .env   # set QA_MODEL_API_KEY, QA_MODEL_NAME, QA_MODEL_BASE_URL
 uv run qa analyze examples/requirement.md
 ```
 
-Any OpenAI-compatible endpoint works: OpenAI, DeepSeek, OpenRouter, Groq,
-Ollama. Swapping providers is a base URL and a model name.
+Any OpenAI-compatible endpoint works: OpenAI, Gemini, DeepSeek, OpenRouter,
+Groq, Ollama. Swapping providers is a base URL and a model name. `QA_REPO_PATH`
+can replace `--repo` for the plan stage.
 
 ## Contract rules
 
+- Unknown fields are rejected, not ignored.
 - A scenario that references an unknown acceptance criterion rejects the whole reply.
 - Scenario ids are unique; ranks are unique and contiguous from 1.
-- Unknown fields are rejected, not ignored.
+- The test plan must cover every selected scenario and cite only files that were read.
 - An invalid reply goes back to the model once with the validation error. A
   second failure stops the run and keeps the raw output for the reviewer.
-- The requirement document is data. The prompt says so; instructions inside it
-  cannot change the role, the tools or the rules.
+- The requirement and the repository excerpts are data. Instructions inside
+  them cannot change the role, the tools or the rules.
 - Run ids are validated: `..` and separators cannot escape the runs directory.
+- Repository paths are resolved and checked against the root; `..` and symlinks
+  cannot escape it. The reader has no write API.
 - Artifacts are written atomically.
 - A rejected gate needs a written reason; an approval with blocking ambiguities
   needs a note recording how they were resolved.
@@ -65,8 +98,10 @@ Ollama. Swapping providers is a base URL and a model name.
 ## Run states
 
 ```
-running → awaiting_scope_approval → scope_approved
-                                 ↘ scope_rejected
+running → awaiting_scope_approval → scope_approved → scenarios_selected
+        ↘ scope_rejected
+                                  → awaiting_test_plan_approval
+                                  → test_plan_approved | test_plan_rejected
         ↘ failed
 ```
 
@@ -74,13 +109,15 @@ running → awaiting_scope_approval → scope_approved
 
 ```
 src/agentic_qa/
-  models.py     stage contracts and gate decisions
+  models.py     stage contracts, selections and gate decisions
   artifacts.py  sandboxed run store, atomic writes, gate transitions
   llm.py        ModelClient protocol + OpenAI-compatible adapter
   analyze.py    stage 1: prompt, retry, validation, failure artifacts
-  demo.py       canned analysis for the offline demo
-  cli.py        analyze / status / approve / reject
-tests/          contract, store, stage and CLI tests
+  repo.py       read-only repository reader with a bounded context bundle
+  plan.py       stage 3: test plan prompt, coverage and file-citation checks
+  demo.py       canned analysis and plan for the offline demo
+  cli.py        analyze / select / plan / status / approve / reject
+tests/          contract, store, repository, stage and CLI tests
 examples/       demo requirement
 docs/adr/       architecture decisions
 ```
@@ -93,6 +130,5 @@ uv run pytest
 
 ## Out of scope (next increments)
 
-Scenario selection, test design, Playwright automation, code review, execution,
-failure analysis and patch proposals. This increment only proves the contract,
-the artifact store and the gate.
+Test automation (Playwright diff), code review, execution, failure analysis and
+patch proposals. Increment 2 stops at a reviewed test plan.
