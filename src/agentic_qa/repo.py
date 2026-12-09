@@ -100,14 +100,12 @@ class RepoReader:
 
         This method does not write. It is the single place that decides whether
         a proposed file may live in the repository, so the diff stage and the
-        eventual apply step share the same sandbox rules.
+        eventual apply step share the same sandbox rules. Missing parent
+        directories are allowed; an existing file is not.
         """
         target = self._resolve(relative)
         if target.exists():
             raise RepoError(f"file already exists: {relative!r}")
-        if not target.parent.is_dir():
-            parent = target.parent.relative_to(self.root).as_posix()
-            raise RepoError(f"directory not found: {parent!r}")
         return target.relative_to(self.root).as_posix()
 
     def _resolve(self, relative: str) -> Path:
