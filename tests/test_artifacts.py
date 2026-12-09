@@ -50,12 +50,22 @@ def test_scope_approval_is_recorded_and_single_use(tmp_path: Path):
     store = make_store(tmp_path)
     store.complete_analysis(analysis_output(), model_calls())
 
-    decision = store.decide("scope", approved=True, decided_by="ana")
+    decision = store.decide(
+        "scope", approved=True, decided_by="ana", note="trace amounts included"
+    )
 
     assert decision.status == "approved"
     assert store.record().status == "scope_approved"
     assert store.decisions()[0].decided_by == "ana"
     with pytest.raises(GateError, match="not awaiting scope approval"):
+        store.decide("scope", approved=True, decided_by="ana", note="again")
+
+
+def test_approval_needs_a_note_when_ambiguities_block(tmp_path: Path):
+    store = make_store(tmp_path)
+    store.complete_analysis(analysis_output(), model_calls())
+
+    with pytest.raises(GateError, match="blocking ambiguities \\(AM-1\\)"):
         store.decide("scope", approved=True, decided_by="ana")
 
 
