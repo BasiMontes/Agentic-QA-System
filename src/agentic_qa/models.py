@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Risk = Literal["low", "medium", "high"]
 ScenarioType = Literal[
@@ -28,6 +28,10 @@ RunStatus = Literal[
     "awaiting_scope_approval",
     "scope_approved",
     "scope_rejected",
+    "scenarios_selected",
+    "awaiting_test_plan_approval",
+    "test_plan_approved",
+    "test_plan_rejected",
     "failed",
 ]
 
@@ -117,6 +121,55 @@ class AnalysisOutput(StrictModel):
         return self
 
 
+class ScenarioSelection(StrictModel):
+    selected: list[str] = Field(min_length=1)
+    decided_by: str = Field(min_length=1)
+    decided_at: datetime
+    note: str | None = None
+
+    @field_validator("selected")
+    @classmethod
+    def _valid_scenario_ids(cls, ids: list[str]) -> list[str]:
+        if len(ids) != len(set(ids)):
+            raise ValueError("selected scenario ids must be unique")
+        for scenario_id in ids:
+            if not scenario_id.startswith("SC-") or not scenario_id[3:].isdigit():
+                raise ValueError(f"invalid scenario id: {scenario_id!r}")
+        return ids
+
+
+class TestCase(StrictModel):
+    id: str = Field(pattern=r"^TC-\d+$")
+    scenario_ref: str = Field(pattern=r"^SC-\d+$")
+    title: str = Field(min_length=1)
+    preconditions: list[str] = Field(min_length=1)
+    steps: list[str] = Field(min_length=1)
+    data: dict[str, str] = Field(default_factory=dict)
+    expected: str = Field(min_length=1)
+    framework_files: list[str] = Field(min_length=1)
+    automation_notes: str = ""
+
+
+class TestPlan(StrictModel):
+    cases: list[TestCase] = Field(min_length=1)
+    open_questions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _case_ids_unique(self) -> TestPlan:
+        ids = [case.id for case in self.cases]
+        if len(ids) != len(set(ids)):
+            raise ValueError("test case ids must be unique")
+        return self
+
+
+class RepoContext(StrictModel):
+    """What the plan stage actually read from the repository, for audit."""
+
+    files: list[str] = Field(min_length=1)
+    truncated: list[str] = Field(default_factory=list)
+    total_chars: int = Field(ge=0)
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -145,7 +198,7 @@ class GateDecision(StrictModel):
 
 class RunRecord(StrictModel):
     run_id: str
-    stage: str = "analyze"
+    stage: Literal["analyze", "plan"] = "analyze"
     status: RunStatus = "running"
     created_at: datetime
     updated_at: datetime

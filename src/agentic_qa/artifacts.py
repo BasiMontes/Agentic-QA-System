@@ -14,7 +14,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .models import AnalysisOutput, GateDecision, ModelCall, RunRecord
+from .models import (
+    AnalysisOutput,
+    GateDecision,
+    ModelCall,
+    RepoContext,
+    RunRecord,
+    ScenarioSelection,
+    TestPlan,
+)
 
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ANALYSIS_FILE = "analysis.json"
@@ -22,6 +30,19 @@ DECISIONS_FILE = "decisions.json"
 RUN_FILE = "run.json"
 INPUT_FILE = "requirement.md"
 RAW_OUTPUT_FILE = "raw_model_output.txt"
+RAW_PLAN_OUTPUT_FILE = "raw_model_output_plan.txt"
+SELECTION_FILE = "selection.json"
+PLAN_FILE = "plan.json"
+REPO_CONTEXT_FILE = "repo_context.json"
+
+GATE_STATES = {
+    "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
+    "test_plan": (
+        "awaiting_test_plan_approval",
+        "test_plan_approved",
+        "test_plan_rejected",
+    ),
+}
 
 
 class RunStoreError(RuntimeError):
@@ -104,6 +125,16 @@ class RunStore:
             json.loads(self.path(ANALYSIS_FILE).read_text(encoding="utf-8"))
         )
 
+    def selection(self) -> ScenarioSelection:
+        return ScenarioSelection.model_validate(
+            json.loads(self.path(SELECTION_FILE).read_text(encoding="utf-8"))
+        )
+
+    def plan(self) -> TestPlan:
+        return TestPlan.model_validate(
+            json.loads(self.path(PLAN_FILE).read_text(encoding="utf-8"))
+        )
+
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
         payload = record.model_dump(mode="json")
         payload.update(changes)
@@ -116,29 +147,89 @@ class RunStore:
         self, output: AnalysisOutput, calls: list[ModelCall]
     ) -> RunRecord:
         _write_json(self.path(ANALYSIS_FILE), output.model_dump(mode="json"))
+        record = self.record()
         return self._save_record(
-            self.record(), status="awaiting_scope_approval", calls=calls
+            record, status="awaiting_scope_approval", calls=record.calls + calls
         )
 
-    def fail(self, error: str, calls: list[ModelCall]) -> RunRecord:
-        return self._save_record(self.record(), status="failed", calls=calls, error=error)
+    def select(
+        self, selected: list[str], decided_by: str, note: str | None = None
+    ) -> ScenarioSelection:
+        record = self.record()
+        if record.status != "scope_approved":
+            raise GateError(
+                f"run {self.run_id} is {record.status}, not scope_approved"
+            )
+        selection = ScenarioSelection(
+            selected=selected, decided_by=decided_by, decided_at=_now(), note=note
+        )
+        known = {scenario.id for scenario in self.analysis().scenarios.scenarios}
+        unknown = [item for item in selection.selected if item not in known]
+        if unknown:
+            raise GateError("unknown scenario ids: " + ", ".join(unknown))
+        _write_json(self.path(SELECTION_FILE), selection.model_dump(mode="json"))
+        self._save_record(record, status="scenarios_selected")
+        return selection
 
-    def save_raw_output(self, raw: str) -> None:
-        self.path(RAW_OUTPUT_FILE).write_text(raw, encoding="utf-8")
+    def complete_plan(self, plan: TestPlan, calls: list[ModelCall]) -> RunRecord:
+        record = self.record()
+        if record.status != "scenarios_selected":
+            raise GateError(
+                f"run {self.run_id} is {record.status}, not scenarios_selected"
+            )
+        _write_json(self.path(PLAN_FILE), plan.model_dump(mode="json"))
+        decisions = self.decisions()
+        if not any(decision.gate == "test_plan" for decision in decisions):
+            decisions.append(GateDecision(gate="test_plan", status="pending"))
+            _write_json(
+                self.path(DECISIONS_FILE),
+                [item.model_dump(mode="json") for item in decisions],
+            )
+        return self._save_record(
+            record,
+            status="awaiting_test_plan_approval",
+            stage="plan",
+            calls=record.calls + calls,
+        )
+
+    def fail(
+        self, error: str, calls: list[ModelCall], stage: str | None = None
+    ) -> RunRecord:
+        changes: dict[str, object] = {
+            "status": "failed",
+            "calls": calls,
+            "error": error,
+        }
+        if stage:
+            changes["stage"] = stage
+        return self._save_record(self.record(), **changes)
+
+    def save_raw_output(self, raw: str, name: str = RAW_OUTPUT_FILE) -> None:
+        self.path(name).write_text(raw, encoding="utf-8")
+
+    def save_repo_context(self, context: RepoContext) -> None:
+        _write_json(self.path(REPO_CONTEXT_FILE), context.model_dump(mode="json"))
 
     def decide(
         self, gate: str, approved: bool, decided_by: str, note: str | None = None
     ) -> GateDecision:
-        if gate != "scope":
-            raise GateError(f"gate {gate!r} is not reached by the analyze stage")
+        states = GATE_STATES.get(gate)
+        if states is None:
+            raise GateError(f"unknown gate {gate!r}")
+        awaiting, approved_status, rejected_status = states
         record = self.record()
-        if record.status != "awaiting_scope_approval":
+        if record.status != awaiting:
             raise GateError(
-                f"run {self.run_id} is {record.status}, not awaiting scope approval"
+                f"run {self.run_id} is {record.status}, not {awaiting}"
             )
+        decisions = self.decisions()
+        current = next((item for item in decisions if item.gate == gate), None)
+        if current is None or current.status != "pending":
+            raise GateError(f"gate {gate!r} is not pending")
+
         if not approved and not note:
             raise GateError("a rejected gate needs a note explaining why")
-        if approved and not note:
+        if approved and not note and gate == "scope":
             blocking = [
                 ambiguity
                 for ambiguity in self.analysis().scenarios.ambiguities
@@ -152,18 +243,16 @@ class RunStore:
                 )
 
         decision = GateDecision(
-            gate="scope",
+            gate=gate,
             status="approved" if approved else "rejected",
             decided_by=decided_by,
             decided_at=_now(),
             note=note,
         )
-        decisions = [decision if item.gate == "scope" else item for item in self.decisions()]
+        decisions = [decision if item.gate == gate else item for item in decisions]
         _write_json(
             self.path(DECISIONS_FILE),
             [item.model_dump(mode="json") for item in decisions],
         )
-        self._save_record(
-            record, status="scope_approved" if approved else "scope_rejected"
-        )
+        self._save_record(record, status=approved_status if approved else rejected_status)
         return decision

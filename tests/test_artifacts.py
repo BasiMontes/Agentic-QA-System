@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from agentic_qa.artifacts import GateError, RunStore, RunStoreError
-from tests.factories import analysis_output, model_calls
+from tests.factories import analysis_output, make_plan, model_calls
 
 REQUIREMENT = "# REQ-1 Allergy-safe weekly menu\n\n## Acceptance criteria\n- AC-1 ..."
 
@@ -57,7 +57,7 @@ def test_scope_approval_is_recorded_and_single_use(tmp_path: Path):
     assert decision.status == "approved"
     assert store.record().status == "scope_approved"
     assert store.decisions()[0].decided_by == "ana"
-    with pytest.raises(GateError, match="not awaiting scope approval"):
+    with pytest.raises(GateError, match="not awaiting_scope_approval"):
         store.decide("scope", approved=True, decided_by="ana", note="again")
 
 
@@ -80,7 +80,7 @@ def test_rejection_needs_a_note(tmp_path: Path):
 def test_gate_not_reached_is_refused(tmp_path: Path):
     store = make_store(tmp_path)
 
-    with pytest.raises(GateError, match="not reached"):
+    with pytest.raises(GateError, match="unknown gate"):
         store.decide("merge", approved=True, decided_by="ana")
 
 
@@ -93,3 +93,57 @@ def test_failure_keeps_error_and_raw_output(tmp_path: Path):
     assert store.record().status == "failed"
     assert "invalid JSON" in store.record().error
     assert (store.dir / "raw_model_output.txt").read_text() == "{not json"
+
+
+def approved_store(tmp_path: Path) -> RunStore:
+    store = make_store(tmp_path)
+    store.complete_analysis(analysis_output(), model_calls())
+    store.decide("scope", approved=True, decided_by="ana", note="resolved")
+    return store
+
+
+def test_selection_requires_approved_scope(tmp_path: Path):
+    store = make_store(tmp_path)
+    store.complete_analysis(analysis_output(), model_calls())
+
+    with pytest.raises(GateError, match="not scope_approved"):
+        store.select(["SC-1"], decided_by="ana")
+
+
+def test_selection_rejects_unknown_scenarios(tmp_path: Path):
+    store = approved_store(tmp_path)
+
+    with pytest.raises(GateError, match="unknown scenario ids: SC-9"):
+        store.select(["SC-1", "SC-9"], decided_by="ana")
+
+
+def test_selection_unlocks_the_plan_and_its_gate(tmp_path: Path):
+    store = approved_store(tmp_path)
+
+    selection = store.select(["SC-1"], decided_by="ana", note="highest risk")
+
+    assert selection.selected == ["SC-1"]
+    assert store.record().status == "scenarios_selected"
+
+    store.complete_plan(make_plan(selected=("SC-1",)), model_calls())
+
+    record = store.record()
+    assert record.status == "awaiting_test_plan_approval"
+    assert record.stage == "plan"
+    assert [(d.gate, d.status) for d in store.decisions()] == [
+        ("scope", "approved"),
+        ("test_plan", "pending"),
+    ]
+
+    decision = store.decide("test_plan", approved=True, decided_by="ana")
+    assert decision.gate == "test_plan"
+    assert store.record().status == "test_plan_approved"
+    with pytest.raises(GateError, match="not awaiting_test_plan_approval"):
+        store.decide("test_plan", approved=True, decided_by="ana")
+
+
+def test_plan_needs_a_selection_first(tmp_path: Path):
+    store = approved_store(tmp_path)
+
+    with pytest.raises(GateError, match="not scenarios_selected"):
+        store.complete_plan(make_plan(), model_calls())

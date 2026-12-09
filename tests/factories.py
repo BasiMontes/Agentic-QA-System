@@ -1,4 +1,4 @@
-from agentic_qa.models import AnalysisOutput, ModelCall
+from agentic_qa.models import AnalysisOutput, ModelCall, TestPlan
 
 ANALYSIS_PAYLOAD = {
     "requirement": {
@@ -67,3 +67,33 @@ def model_calls() -> list[ModelCall]:
             latency_ms=12,
         )
     ]
+
+
+def plan_payload(
+    files: tuple[str, ...] = ("tests/components/ui/UiBase.ts",),
+    selected: tuple[str, ...] = ("SC-1", "SC-2"),
+) -> dict:
+    return {
+        "cases": [
+            {
+                "id": f"TC-{index}",
+                "scenario_ref": scenario_id,
+                "title": f"Case for {scenario_id}",
+                "preconditions": ["The user is signed in"],
+                "steps": ["Open the page", "Execute the action"],
+                "data": {"role": "alergia"},
+                "expected": "The expected result is observable",
+                "framework_files": [files[index % len(files)]],
+                "automation_notes": "Reuse the page object",
+            }
+            for index, scenario_id in enumerate(selected, start=1)
+        ],
+        "open_questions": [],
+    }
+
+
+def make_plan(
+    files: tuple[str, ...] = ("tests/components/ui/UiBase.ts",),
+    selected: tuple[str, ...] = ("SC-1", "SC-2"),
+) -> TestPlan:
+    return TestPlan.model_validate(plan_payload(files, selected))
