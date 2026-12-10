@@ -234,3 +234,67 @@ def test_apply_before_diff_approval_is_a_clean_error(tmp_path, capsys):
 
     assert "not diff_approved" in capsys.readouterr().err
     assert not (repo / "tests/e2e/generated/tc-1.test.ts").exists()
+
+
+def applied_demo(tmp_path):
+    runs = approved_plan(tmp_path)
+    repo = make_repo(tmp_path)
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["approve", "r1", "--gate", "diff", "--by", "ana", "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["apply", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 0
+    return runs, repo
+
+
+def test_execute_records_the_run_offline(tmp_path, capsys, monkeypatch):
+    from agentic_qa.execute import CommandOutput
+
+    class FakeRunner:
+        def __init__(self):
+            self.argv = None
+
+        def run(self, argv, cwd, timeout):
+            self.argv = argv
+            return CommandOutput(0, "2 passed (1.5s)\n", "")
+
+    monkeypatch.setattr("agentic_qa.execute.SubprocessRunner", FakeRunner)
+    runs, repo = applied_demo(tmp_path)
+    capsys.readouterr()
+
+    assert main(
+        ["execute", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 0
+    out = capsys.readouterr().out
+    assert "execution:   passed (exit 0," in out
+    assert "tests/e2e/generated/tc-1.test.ts" in out
+    assert (runs / "r1" / "execution.json").exists()
+    assert (runs / "r1" / "execution_stdout.txt").read_text() == "2 passed (1.5s)\n"
+
+    assert main(["status", "r1", "--runs-dir", str(runs)]) == 0
+    status_out = capsys.readouterr().out
+    assert "status:  executed" in status_out
+    assert "stage:   execute" in status_out
+    assert "execution:   passed (exit 0," in status_out
+
+
+def test_execute_before_apply_is_a_clean_error(tmp_path, capsys):
+    runs = approved_plan(tmp_path)
+    repo = make_repo(tmp_path)
+    assert main(
+        ["generate", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    assert main(
+        ["approve", "r1", "--gate", "diff", "--by", "ana", "--runs-dir", str(runs)]
+    ) == 0
+    capsys.readouterr()
+
+    assert main(
+        ["execute", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 1
+
+    assert "not applied" in capsys.readouterr().err
