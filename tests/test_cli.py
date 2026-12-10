@@ -298,3 +298,67 @@ def test_execute_before_apply_is_a_clean_error(tmp_path, capsys):
     ) == 1
 
     assert "not applied" in capsys.readouterr().err
+
+
+def executed_demo(tmp_path, monkeypatch, exit_code=1, stdout="", stderr="Error: boom\n"):
+    from agentic_qa.execute import CommandOutput
+
+    class FakeRunner:
+        def run(self, argv, cwd, timeout):
+            return CommandOutput(exit_code, stdout, stderr)
+
+    monkeypatch.setattr("agentic_qa.execute.SubprocessRunner", FakeRunner)
+    runs, repo = applied_demo(tmp_path)
+    assert main(
+        ["execute", "r1", "--repo", str(repo), "--runs-dir", str(runs)]
+    ) == 0
+    return runs, repo
+
+
+def test_diagnose_after_a_failed_execution_offline(tmp_path, capsys, monkeypatch):
+    runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=1)
+    execute_out = capsys.readouterr().out
+    assert "next: diagnose the failure with" in execute_out
+    assert "qa diagnose r1" in execute_out
+
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 0
+    out = capsys.readouterr().out
+    assert "diagnosis:   1 findings" in out
+    assert "[product_bug]" in out
+    assert 'evidence: "Error: boom"' in out
+    assert (runs / "r1" / "failure_analysis.json").exists()
+
+    assert main(["status", "r1", "--runs-dir", str(runs)]) == 0
+    status_out = capsys.readouterr().out
+    assert "status:  awaiting_failure_analysis_approval" in status_out
+    assert "stage:   diagnose" in status_out
+    assert "failure_analysis = pending" in status_out
+
+    assert main(
+        ["approve", "r1", "--gate", "failure_analysis", "--by", "ana",
+         "--runs-dir", str(runs)]
+    ) == 0
+    assert "failure_analysis gate approved by ana" in capsys.readouterr().out
+
+
+def test_diagnose_after_a_passing_execution_is_a_clean_error(
+    tmp_path, capsys, monkeypatch
+):
+    runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=0, stderr="")
+    execute_out = capsys.readouterr().out
+    assert "there is nothing to diagnose" in execute_out
+
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 1
+
+    assert "there is nothing to diagnose" in capsys.readouterr().err
+    assert not (runs / "r1" / "failure_analysis.json").exists()
+
+
+def test_diagnose_before_execute_is_a_clean_error(tmp_path, capsys):
+    runs, _ = applied_demo(tmp_path)
+    capsys.readouterr()
+
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 1
+
+    assert "not executed" in capsys.readouterr().err
+    assert not (runs / "r1" / "failure_analysis.json").exists()

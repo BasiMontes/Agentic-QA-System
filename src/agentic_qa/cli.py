@@ -22,13 +22,20 @@ from .artifacts import (
     EXECUTION_FILE,
     EXECUTION_STDERR_FILE,
     EXECUTION_STDOUT_FILE,
+    FAILURE_ANALYSIS_FILE,
     PLAN_FILE,
     SELECTION_FILE,
     GateError,
     RunStore,
     RunStoreError,
 )
-from .demo import demo_analysis_json, demo_diff_json, demo_plan_json
+from .demo import (
+    demo_analysis_json,
+    demo_diagnosis_json,
+    demo_diff_json,
+    demo_plan_json,
+)
+from .diagnose import DiagnoseError, diagnose_failures
 from .diff import DiffError, generate_diff
 from .execute import ExecuteError, execute_applied
 from .llm import ModelClient, ModelError, ModelResponse, OpenAICompatibleClient
@@ -60,6 +67,14 @@ class _DemoDiffClient:
 
     def complete_json(self, system: str, user: str) -> ModelResponse:
         return ModelResponse(text=demo_diff_json(user))
+
+
+class _DemoDiagnosisClient:
+    provider = "offline-demo"
+    model = "canned-diagnosis"
+
+    def complete_json(self, system: str, user: str) -> ModelResponse:
+        return ModelResponse(text=demo_diagnosis_json(user))
 
 
 def _env_float(name: str) -> float:
@@ -157,6 +172,16 @@ def build_parser() -> argparse.ArgumentParser:
     execute_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     execute_cmd.set_defaults(func=_cmd_execute)
 
+    diagnose_cmd = sub.add_parser(
+        "diagnose", help="stage 7: explain why the execution failed"
+    )
+    diagnose_cmd.add_argument("run_id")
+    diagnose_cmd.add_argument(
+        "--fake", action="store_true", help="offline demo: canned diagnosis"
+    )
+    diagnose_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    diagnose_cmd.set_defaults(func=_cmd_diagnose)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -165,7 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, func in (("approve", _cmd_approve), ("reject", _cmd_reject)):
         gate_cmd = sub.add_parser(name, help=f"{name} a gate")
         gate_cmd.add_argument("run_id")
-        gate_cmd.add_argument("--gate", required=True, choices=("scope", "test_plan", "diff"))
+        gate_cmd.add_argument(
+            "--gate",
+            required=True,
+            choices=("scope", "test_plan", "diff", "failure_analysis"),
+        )
         gate_cmd.add_argument("--by", required=True, help="who makes the decision")
         gate_cmd.add_argument("--note", help="why (required to reject)")
         gate_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -238,6 +267,17 @@ def _print_execution(store: RunStore) -> None:
         f"logs:        {store.path(EXECUTION_STDOUT_FILE)} "
         f"and {store.path(EXECUTION_STDERR_FILE)}"
     )
+
+
+def _print_failure_analysis(store: RunStore) -> None:
+    analysis = store.failure_analysis()
+    print(f"diagnosis:   {len(analysis.findings)} findings")
+    for finding in analysis.findings:
+        print(f"  {finding.test} [{finding.category}] {finding.summary}")
+        for line in finding.evidence:
+            print(f'    evidence: "{line}"')
+    for question in analysis.open_questions:
+        print(f"open question: {question}")
 
 
 def _print_record(store: RunStore) -> None:
@@ -449,7 +489,7 @@ def _cmd_execute(args: argparse.Namespace) -> int:
     reader = RepoReader(repo_path)
     store = RunStore.load(args.runs_dir, args.run_id)
     try:
-        execute_applied(store, reader, timeout=args.timeout)
+        result = execute_applied(store, reader, timeout=args.timeout)
     except ExecuteError:
         print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
         raise
@@ -459,7 +499,48 @@ def _cmd_execute(args: argparse.Namespace) -> int:
     print()
     _print_record(store)
     print()
-    print("the execution result is an artifact; failure analysis is a later increment.")
+    if result.passed:
+        print("the execution passed; there is nothing to diagnose.")
+    else:
+        print("next: diagnose the failure with")
+        print(f"  qa diagnose {store.run_id}")
+    return 0
+
+
+def _cmd_diagnose(args: argparse.Namespace) -> int:
+    store = RunStore.load(args.runs_dir, args.run_id)
+    status = store.record().status
+    if status != "executed":
+        raise DiagnoseError(f"run {store.run_id} is {status}, not executed")
+    if store.execution().passed:
+        raise DiagnoseError("the execution passed; there is nothing to diagnose")
+
+    client: ModelClient
+    client = _DemoDiagnosisClient() if args.fake else OpenAICompatibleClient.from_env()
+    try:
+        diagnose_failures(
+            store,
+            client,
+            input_price_per_1m=_env_float("QA_PRICE_INPUT_PER_1M"),
+            output_price_per_1m=_env_float("QA_PRICE_OUTPUT_PER_1M"),
+        )
+    except DiagnoseError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_failure_analysis(store)
+    print()
+    _print_record(store)
+    print()
+    print("next: review the diagnosis, then")
+    print(f"  qa approve {store.run_id} --gate failure_analysis --by <your-name>")
+    print("or")
+    print(
+        f'  qa reject {store.run_id} --gate failure_analysis --by <your-name> '
+        '--note "<reason>"'
+    )
+    print("after approving the diagnosis, patch proposals are a later increment.")
     return 0
 
 
@@ -485,6 +566,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path(EXECUTION_FILE).exists():
         print()
         _print_execution(store)
+    if store.path(FAILURE_ANALYSIS_FILE).exists():
+        print()
+        _print_failure_analysis(store)
     return 0
 
 
@@ -521,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
         DiffError,
         ApplyError,
         ExecuteError,
+        DiagnoseError,
         ModelError,
         RepoError,
         OSError,
