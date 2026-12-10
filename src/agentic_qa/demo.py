@@ -199,7 +199,8 @@ def demo_diagnosis_json(user_prompt: str) -> str:
     """Offline demo diagnosis: one finding citing a real log line.
 
     It reads the `APPLIED_SPECS` header and the stderr block (falling back to
-    stdout), so the evidence always exists in the run artifacts.
+    stdout and then the requirement), so the evidence always exists in the run
+    artifacts.
     """
     specs_match = re.search(r"^APPLIED_SPECS: (.+)$", user_prompt, re.MULTILINE)
     if not specs_match:
@@ -243,6 +244,81 @@ def demo_diagnosis_json(user_prompt: str) -> str:
                     "evidence": [candidates[0]],
                 }
             ],
+            "open_questions": [],
+        },
+        ensure_ascii=False,
+    )
+
+
+def demo_patch_json(user_prompt: str) -> str:
+    """Offline demo patch: replace an applied spec with a valid variant.
+
+    It only reads the `APPLIED_SPECS` and `PATCHABLE_FILES` headers, so the
+    demo makes no claim about the real cause; it proves the patch artifact and
+    the gate.
+    """
+    applied_match = re.search(r"^APPLIED_SPECS: (.+)$", user_prompt, re.MULTILINE)
+    patchable_match = re.search(
+        r"^PATCHABLE_FILES: (.+)$", user_prompt, re.MULTILINE
+    )
+    if not patchable_match:
+        raise ValueError("the patch prompt is missing its PATCHABLE_FILES header")
+    patchable = {
+        item.strip()
+        for item in patchable_match.group(1).split(",")
+        if item.strip()
+    }
+    applied = (
+        [
+            item.strip()
+            for item in applied_match.group(1).split(",")
+            if item.strip()
+        ]
+        if applied_match
+        else []
+    )
+    target = next(
+        (
+            path
+            for path in [*applied, *sorted(patchable)]
+            if path in patchable and path.endswith(".test.ts")
+        ),
+        None,
+    )
+    if target is None:
+        return json.dumps(
+            {
+                "summary": "Offline demo: no patchable spec in this repository.",
+                "files": [],
+                "recommendation": (
+                    "Review the repository manually; no model was called."
+                ),
+                "open_questions": [],
+            },
+            ensure_ascii=False,
+        )
+
+    content = (
+        "import { test, expect } from '@playwright/test';\n\n"
+        "test('offline demo patch', async ({ page }) => {\n"
+        "  await page.goto('/');\n"
+        "  await expect(page).toHaveTitle(/.+/);\n"
+        "});\n"
+    )
+    return json.dumps(
+        {
+            "summary": (
+                "Offline demo patch: replace an applied spec with an equivalent "
+                "variant to prove the patch artifact."
+            ),
+            "files": [
+                {
+                    "path": target,
+                    "rationale": "Offline demo; no model was called.",
+                    "content": content,
+                }
+            ],
+            "recommendation": None,
             "open_questions": [],
         },
         ensure_ascii=False,
