@@ -23,7 +23,10 @@ from .artifacts import (
     EXECUTION_STDERR_FILE,
     EXECUTION_STDOUT_FILE,
     FAILURE_ANALYSIS_FILE,
+    PATCH_DIFF_FILE,
+    PATCH_FILE,
     PLAN_FILE,
+    REPORT_FILE,
     SELECTION_FILE,
     GateError,
     RunStore,
@@ -33,14 +36,17 @@ from .demo import (
     demo_analysis_json,
     demo_diagnosis_json,
     demo_diff_json,
+    demo_patch_json,
     demo_plan_json,
 )
 from .diagnose import DiagnoseError, diagnose_failures
 from .diff import DiffError, generate_diff
 from .execute import ExecuteError, execute_applied
 from .llm import ModelClient, ModelError, ModelResponse, OpenAICompatibleClient
+from .patch import PatchError, propose_patch
 from .plan import PlanError, plan_test_cases
 from .repo import RepoError, RepoReader
+from .report import ReportError, write_report
 
 DEFAULT_RUNS_DIR = Path("runs")
 
@@ -75,6 +81,14 @@ class _DemoDiagnosisClient:
 
     def complete_json(self, system: str, user: str) -> ModelResponse:
         return ModelResponse(text=demo_diagnosis_json(user))
+
+
+class _DemoPatchClient:
+    provider = "offline-demo"
+    model = "canned-patch"
+
+    def complete_json(self, system: str, user: str) -> ModelResponse:
+        return ModelResponse(text=demo_patch_json(user))
 
 
 def _env_float(name: str) -> float:
@@ -182,6 +196,26 @@ def build_parser() -> argparse.ArgumentParser:
     diagnose_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     diagnose_cmd.set_defaults(func=_cmd_diagnose)
 
+    patch_cmd = sub.add_parser(
+        "patch", help="stage 8: propose a patch for the approved diagnosis"
+    )
+    patch_cmd.add_argument("run_id")
+    patch_cmd.add_argument(
+        "--repo",
+        type=Path,
+        help="read-only path to the repository under test (or QA_REPO_PATH)",
+    )
+    patch_cmd.add_argument(
+        "--fake", action="store_true", help="offline demo: canned patch"
+    )
+    patch_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    patch_cmd.set_defaults(func=_cmd_patch)
+
+    report_cmd = sub.add_parser("report", help="write the final Markdown report")
+    report_cmd.add_argument("run_id")
+    report_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    report_cmd.set_defaults(func=_cmd_report)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -193,7 +227,7 @@ def build_parser() -> argparse.ArgumentParser:
         gate_cmd.add_argument(
             "--gate",
             required=True,
-            choices=("scope", "test_plan", "diff", "failure_analysis"),
+            choices=("scope", "test_plan", "diff", "failure_analysis", "patch"),
         )
         gate_cmd.add_argument("--by", required=True, help="who makes the decision")
         gate_cmd.add_argument("--note", help="why (required to reject)")
@@ -278,6 +312,19 @@ def _print_failure_analysis(store: RunStore) -> None:
             print(f'    evidence: "{line}"')
     for question in analysis.open_questions:
         print(f"open question: {question}")
+
+
+def _print_patch(store: RunStore) -> None:
+    result = store.patch_result()
+    if result.recommendation:
+        print("patch:       recommendation only (nothing to write)")
+        print(f"  {result.recommendation}")
+        return
+    print(f"patch:       {len(result.files)} files proposed (not written)")
+    for file in result.files:
+        print(f"  {file.path} — {file.rationale}")
+        print(f"    base sha256 {file.base_sha256[:12]}…")
+    print(f"diff:        {store.path(PATCH_DIFF_FILE)}")
 
 
 def _print_record(store: RunStore) -> None:
@@ -500,7 +547,8 @@ def _cmd_execute(args: argparse.Namespace) -> int:
     _print_record(store)
     print()
     if result.passed:
-        print("the execution passed; there is nothing to diagnose.")
+        print("the execution passed; write the final report with")
+        print(f"  qa report {store.run_id}")
     else:
         print("next: diagnose the failure with")
         print(f"  qa diagnose {store.run_id}")
@@ -540,7 +588,67 @@ def _cmd_diagnose(args: argparse.Namespace) -> int:
         f'  qa reject {store.run_id} --gate failure_analysis --by <your-name> '
         '--note "<reason>"'
     )
-    print("after approving the diagnosis, patch proposals are a later increment.")
+    print("after approving the diagnosis, propose a patch:")
+    print(f"  qa patch {store.run_id} --repo <path-to-project-a>")
+    return 0
+
+
+def _cmd_patch(args: argparse.Namespace) -> int:
+    repo_path = args.repo
+    if repo_path is None:
+        env_path = os.environ.get("QA_REPO_PATH")
+        if not env_path:
+            raise PatchError(
+                "pass --repo or set QA_REPO_PATH to the repository under test"
+            )
+        repo_path = Path(env_path)
+
+    store = RunStore.load(args.runs_dir, args.run_id)
+    status = store.record().status
+    if status != "failure_analysis_approved":
+        raise PatchError(
+            f"run {store.run_id} is {status}, not failure_analysis_approved"
+        )
+    if store.execution().passed:
+        raise PatchError("the execution passed; there is no failure to patch")
+
+    reader = RepoReader(repo_path)
+    client: ModelClient
+    client = _DemoPatchClient() if args.fake else OpenAICompatibleClient.from_env()
+    try:
+        propose_patch(
+            store,
+            reader,
+            client,
+            input_price_per_1m=_env_float("QA_PRICE_INPUT_PER_1M"),
+            output_price_per_1m=_env_float("QA_PRICE_OUTPUT_PER_1M"),
+        )
+    except PatchError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_patch(store)
+    print()
+    _print_record(store)
+    print()
+    print("next: review the patch, then")
+    print(f"  qa approve {store.run_id} --gate patch --by <your-name>")
+    print("or")
+    print(
+        f'  qa reject {store.run_id} --gate patch --by <your-name> '
+        '--note "<reason>"'
+    )
+    print("after the decision, write the final report:")
+    print(f"  qa report {store.run_id}")
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    store = RunStore.load(args.runs_dir, args.run_id)
+    path = write_report(store)
+    print(f"run: {store.run_id}")
+    print(f"report: {path}")
     return 0
 
 
@@ -569,6 +677,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path(FAILURE_ANALYSIS_FILE).exists():
         print()
         _print_failure_analysis(store)
+    if store.path(PATCH_FILE).exists():
+        print()
+        _print_patch(store)
+    if store.path(REPORT_FILE).exists():
+        print()
+        print(f"report:      {store.path(REPORT_FILE)}")
     return 0
 
 
@@ -606,6 +720,8 @@ def main(argv: list[str] | None = None) -> int:
         ApplyError,
         ExecuteError,
         DiagnoseError,
+        PatchError,
+        ReportError,
         ModelError,
         RepoError,
         OSError,

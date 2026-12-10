@@ -346,7 +346,7 @@ def test_diagnose_after_a_passing_execution_is_a_clean_error(
 ):
     runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=0, stderr="")
     execute_out = capsys.readouterr().out
-    assert "there is nothing to diagnose" in execute_out
+    assert "write the final report" in execute_out
 
     assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 1
 
@@ -362,3 +362,111 @@ def test_diagnose_before_execute_is_a_clean_error(tmp_path, capsys):
 
     assert "not executed" in capsys.readouterr().err
     assert not (runs / "r1" / "failure_analysis.json").exists()
+
+
+def test_patch_and_report_after_an_approved_diagnosis_offline(
+    tmp_path, capsys, monkeypatch
+):
+    runs, repo = executed_demo(tmp_path, monkeypatch, exit_code=1)
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 0
+    assert main(
+        ["approve", "r1", "--gate", "failure_analysis", "--by", "ana",
+         "--runs-dir", str(runs)]
+    ) == 0
+    capsys.readouterr()
+
+    spec = repo / "tests/e2e/generated/tc-1.test.ts"
+    before = spec.read_text()
+    assert main(
+        ["patch", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 0
+    out = capsys.readouterr().out
+    assert "patch:       1 files proposed (not written)" in out
+    assert "tests/e2e/generated/tc-1.test.ts" in out
+    assert "next: review the patch, then" in out
+    assert "qa approve r1 --gate patch" in out
+    assert (runs / "r1" / "patch.json").exists()
+    assert (runs / "r1" / "patch.diff").exists()
+    assert (runs / "r1" / "repo_context_patch.json").exists()
+    assert spec.read_text() == before
+
+    assert main(["status", "r1", "--runs-dir", str(runs)]) == 0
+    status_out = capsys.readouterr().out
+    assert "status:  awaiting_patch_approval" in status_out
+    assert "stage:   patch" in status_out
+    assert "patch = pending" in status_out
+
+    assert main(
+        ["approve", "r1", "--gate", "patch", "--by", "ana",
+         "--runs-dir", str(runs)]
+    ) == 0
+    assert "patch gate approved by ana" in capsys.readouterr().out
+
+    assert main(["report", "r1", "--runs-dir", str(runs)]) == 0
+    report_out = capsys.readouterr().out
+    assert "report:" in report_out
+    report_path = runs / "r1" / "report.md"
+    assert "report.md" in report_out
+    text = report_path.read_text()
+    assert "# Run r1" in text
+    assert "`patch_approved`" in text
+    assert "## Diagnosis" in text
+    assert "## Patch" in text
+    assert "See `patch.diff` for the exact diff." in text
+    assert "`patch`: **approved** by ana" in text
+
+
+def test_patch_before_diagnosis_approval_is_a_clean_error(
+    tmp_path, capsys, monkeypatch
+):
+    runs, repo = executed_demo(tmp_path, monkeypatch, exit_code=1)
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 0
+    capsys.readouterr()
+
+    assert main(
+        ["patch", "r1", "--repo", str(repo), "--fake", "--runs-dir", str(runs)]
+    ) == 1
+
+    assert "not failure_analysis_approved" in capsys.readouterr().err
+    assert not (runs / "r1" / "patch.json").exists()
+
+
+def test_patch_requires_a_repository(tmp_path, capsys, monkeypatch):
+    runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=1)
+    assert main(["diagnose", "r1", "--fake", "--runs-dir", str(runs)]) == 0
+    assert main(
+        ["approve", "r1", "--gate", "failure_analysis", "--by", "ana",
+         "--runs-dir", str(runs)]
+    ) == 0
+    monkeypatch.delenv("QA_REPO_PATH", raising=False)
+    capsys.readouterr()
+
+    assert main(["patch", "r1", "--fake", "--runs-dir", str(runs)]) == 1
+
+    assert "pass --repo or set QA_REPO_PATH" in capsys.readouterr().err
+
+
+def test_report_after_a_passing_execution_offline(tmp_path, capsys, monkeypatch):
+    runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=0, stderr="")
+    capsys.readouterr()
+
+    assert main(["report", "r1", "--runs-dir", str(runs)]) == 0
+
+    out = capsys.readouterr().out
+    assert "report:" in out
+    text = (runs / "r1" / "report.md").read_text()
+    assert "`executed`" in text
+    assert "Verdict: **passed**" in text
+    assert "no diagnosis or patch was needed" in text
+
+
+def test_report_before_the_workflow_finishes_is_a_clean_error(
+    tmp_path, capsys, monkeypatch
+):
+    runs, _ = executed_demo(tmp_path, monkeypatch, exit_code=1)
+    capsys.readouterr()
+
+    assert main(["report", "r1", "--runs-dir", str(runs)]) == 1
+
+    assert "diagnose it" in capsys.readouterr().err
+    assert not (runs / "r1" / "report.md").exists()
