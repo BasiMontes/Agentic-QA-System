@@ -17,6 +17,7 @@ from .models import ModelCall
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4.1-mini"
+DEFAULT_TIMEOUT = 90.0
 
 
 class ModelError(RuntimeError):
@@ -67,7 +68,7 @@ class OpenAICompatibleClient:
         model: str = DEFAULT_MODEL,
         base_url: str = DEFAULT_BASE_URL,
         provider: str = "openai-compatible",
-        timeout: float = 90.0,
+        timeout: float = DEFAULT_TIMEOUT,
     ) -> None:
         if not api_key:
             raise ModelError(
@@ -81,10 +82,22 @@ class OpenAICompatibleClient:
 
     @classmethod
     def from_env(cls) -> OpenAICompatibleClient:
+        raw_timeout = os.environ.get("QA_MODEL_TIMEOUT")
+        timeout = DEFAULT_TIMEOUT
+        if raw_timeout:
+            try:
+                timeout = float(raw_timeout)
+            except ValueError as exc:
+                raise ModelError(
+                    f"QA_MODEL_TIMEOUT must be a number of seconds: {raw_timeout!r}"
+                ) from exc
+            if timeout <= 0:
+                raise ModelError("QA_MODEL_TIMEOUT must be greater than zero")
         return cls(
             api_key=os.environ.get("QA_MODEL_API_KEY", ""),
             model=os.environ.get("QA_MODEL_NAME", DEFAULT_MODEL),
             base_url=os.environ.get("QA_MODEL_BASE_URL", DEFAULT_BASE_URL),
+            timeout=timeout,
         )
 
     def complete_json(self, system: str, user: str) -> ModelResponse:
@@ -105,7 +118,9 @@ class OpenAICompatibleClient:
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:
-            raise ModelError(f"model call failed: {exc}") from exc
+            raise ModelError(
+                f"model call failed (timeout {self.timeout:g}s): {exc}"
+            ) from exc
 
         try:
             data = response.json()
