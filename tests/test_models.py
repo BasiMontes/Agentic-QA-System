@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from agentic_qa.models import (
     AnalysisOutput,
     ExecutionResult,
+    FailureAnalysis,
     GateDecision,
     Requirement,
     DiffProposal,
@@ -122,4 +123,39 @@ def test_execution_passed_must_match_the_run():
             duration_ms=10,
             exit_code=1,
             passed=True,
+        )
+
+
+def failure_finding(**overrides):
+    payload = {
+        "test": "tests/e2e/generated/tc-1.test.ts",
+        "category": "product_bug",
+        "summary": "The observed result contradicts the criterion.",
+        "evidence": ["Expected: 2"],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_failure_analysis_needs_evidence():
+    with pytest.raises(ValidationError, match="at least 1 item"):
+        FailureAnalysis.model_validate(
+            {"findings": [failure_finding(evidence=[])], "open_questions": []}
+        )
+
+
+def test_failure_analysis_rejects_an_unknown_category():
+    with pytest.raises(ValidationError, match="category"):
+        FailureAnalysis.model_validate(
+            {"findings": [failure_finding(category="flaky")], "open_questions": []}
+        )
+
+
+def test_failure_analysis_allows_one_finding_per_spec():
+    with pytest.raises(ValidationError, match="at most one finding per spec path"):
+        FailureAnalysis.model_validate(
+            {
+                "findings": [failure_finding(), failure_finding()],
+                "open_questions": [],
+            }
         )
