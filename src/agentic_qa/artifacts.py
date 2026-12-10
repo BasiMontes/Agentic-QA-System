@@ -19,6 +19,7 @@ from .models import (
     AnalysisOutput,
     ApplyResult,
     DiffProposal,
+    ExecutionResult,
     GateDecision,
     ModelCall,
     RepoContext,
@@ -42,6 +43,9 @@ REPO_CONTEXT_DIFF_FILE = "repo_context_diff.json"
 DIFF_FILE = "diff.json"
 DIFF_PATCH_FILE = "diff.patch"
 APPLY_FILE = "apply.json"
+EXECUTION_FILE = "execution.json"
+EXECUTION_STDOUT_FILE = "execution_stdout.txt"
+EXECUTION_STDERR_FILE = "execution_stderr.txt"
 
 GATE_STATES = {
     "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
@@ -172,6 +176,11 @@ class RunStore:
             json.loads(self.path(APPLY_FILE).read_text(encoding="utf-8"))
         )
 
+    def execution(self) -> ExecutionResult:
+        return ExecutionResult.model_validate(
+            json.loads(self.path(EXECUTION_FILE).read_text(encoding="utf-8"))
+        )
+
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
         payload = record.model_dump(mode="json")
         payload.update(changes)
@@ -257,6 +266,17 @@ class RunStore:
             raise GateError(f"run {self.run_id} is {record.status}, not diff_approved")
         _write_json(self.path(APPLY_FILE), result.model_dump(mode="json"))
         return self._save_record(record, status="applied", stage="apply")
+
+    def complete_execution(self, result: ExecutionResult) -> RunRecord:
+        record = self.record()
+        if record.status != "applied":
+            raise GateError(f"run {self.run_id} is {record.status}, not applied")
+        _write_json(self.path(EXECUTION_FILE), result.model_dump(mode="json"))
+        return self._save_record(record, status="executed", stage="execute")
+
+    def save_execution_logs(self, stdout: str, stderr: str) -> None:
+        self.path(EXECUTION_STDOUT_FILE).write_text(stdout, encoding="utf-8")
+        self.path(EXECUTION_STDERR_FILE).write_text(stderr, encoding="utf-8")
 
     def fail(
         self, error: str, calls: list[ModelCall], stage: str | None = None

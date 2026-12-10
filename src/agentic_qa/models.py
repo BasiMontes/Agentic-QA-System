@@ -7,6 +7,7 @@ traceability is enforced here instead of in a prompt.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Literal
@@ -38,6 +39,7 @@ RunStatus = Literal[
     "diff_approved",
     "diff_rejected",
     "applied",
+    "executed",
     "failed",
 ]
 
@@ -241,6 +243,36 @@ class ApplyResult(StrictModel):
     applied_at: datetime
 
 
+class ExecutionResult(StrictModel):
+    """What happened when the applied specs were run. Reality, not a proposal."""
+
+    repo: str = Field(min_length=1)
+    command: list[str] = Field(min_length=1)
+    paths: list[str] = Field(min_length=1)
+    started_at: datetime
+    finished_at: datetime
+    duration_ms: int = Field(ge=0)
+    exit_code: int
+    timed_out: bool = False
+    passed: bool
+
+    @field_validator("paths")
+    @classmethod
+    def _paths_are_specs(cls, paths: list[str]) -> list[str]:
+        if len(paths) != len(set(paths)):
+            raise ValueError("executed spec paths must be unique")
+        for path in paths:
+            if not re.fullmatch(SPEC_PATH_PATTERN, path):
+                raise ValueError(f"invalid spec path: {path!r}")
+        return paths
+
+    @model_validator(mode="after")
+    def _passed_matches_the_run(self) -> ExecutionResult:
+        if self.passed != (self.exit_code == 0 and not self.timed_out):
+            raise ValueError("passed must reflect exit_code and timed_out")
+        return self
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -269,7 +301,7 @@ class GateDecision(StrictModel):
 
 class RunRecord(StrictModel):
     run_id: str
-    stage: Literal["analyze", "plan", "diff", "apply"] = "analyze"
+    stage: Literal["analyze", "plan", "diff", "apply", "execute"] = "analyze"
     status: RunStatus = "running"
     created_at: datetime
     updated_at: datetime

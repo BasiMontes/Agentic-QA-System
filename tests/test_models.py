@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from agentic_qa.models import AnalysisOutput, GateDecision, Requirement, DiffProposal
+from agentic_qa.models import (
+    AnalysisOutput,
+    ExecutionResult,
+    GateDecision,
+    Requirement,
+    DiffProposal,
+)
 from tests.factories import ANALYSIS_PAYLOAD as VALID
 from tests.factories import diff_payload
 
@@ -100,3 +106,20 @@ def test_generated_content_cannot_be_blank():
 
     with pytest.raises(ValidationError, match="needs content"):
         DiffProposal.model_validate(payload)
+
+
+def test_execution_passed_must_match_the_run():
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValidationError, match="passed must reflect"):
+        ExecutionResult(
+            repo="/tmp/repo",
+            command=["npx", "playwright", "test", "tests/e2e/generated/tc-1.test.ts"],
+            paths=["tests/e2e/generated/tc-1.test.ts"],
+            started_at=now,
+            finished_at=now,
+            duration_ms=10,
+            exit_code=1,
+            passed=True,
+        )
