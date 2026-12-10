@@ -1,8 +1,8 @@
 # Agentic QA System
 
-Increments 1–6 of Project B: a gated workflow from a requirement to a diagnosed
-Playwright failure. Typed contracts, artifacts on disk and a human gate at every
-decision.
+Increments 1–7 of Project B: a gated workflow from a requirement to a diagnosed
+Playwright failure, a reviewed patch and a final report. Typed contracts,
+artifacts on disk and a human gate at every decision.
 
 This is not a chatbot that writes tests. It is a workflow: each stage has a
 typed input, a typed output and a stop condition.
@@ -130,8 +130,43 @@ The categories are closed: `product_bug`, `test_defect`, `environment` and
 executed spec, and every evidence line must appear verbatim in the requirement,
 the plan, the specs or the logs. A passing execution cannot be diagnosed.
 
-The run ends at `failure_analysis_approved` or `failure_analysis_rejected`;
-patch proposals are a later increment.
+The run ends at `failure_analysis_approved` or `failure_analysis_rejected`.
+A rejected diagnosis ends the pipeline: there is nothing to patch from a
+diagnosis the reviewer did not accept.
+
+### Stage 8 — propose a patch
+
+`qa patch` reads the approved diagnosis, the requirement, the plan, the applied
+specs and the logs. The model returns whole files, never a diff: code renders the
+unified diff and records the base SHA-256 of every file it would replace. It
+never writes the repository.
+
+The preflight repeats the execute check: the repository root must be the one in
+`apply.json` and every applied file must still match its hash. A patch may only
+target a file the stage read whole; a truncated file is context, not a target. A
+patched spec must keep a Playwright test call and resolve every relative import.
+
+When the cause belongs to the application, the environment or the requirement,
+the model returns a `recommendation` and no files. This repository contains
+tests, not application code, so guessing an application patch would be fiction.
+
+| File | Content |
+|---|---|
+| `patch.json` | summary, files with rationale, full content and base hash, or a recommendation |
+| `patch.diff` | unified diff computed by code against the current content |
+| `repo_context_patch.json` | files read, truncated files and total characters |
+| `raw_model_output_patch.txt` | last raw reply when validation fails twice |
+
+The run ends at `patch_approved` or `patch_rejected`.
+
+### Close the run — report
+
+`qa report` writes `report.md`: requirement and acceptance criteria, selected
+scenarios, plan, proposed specs, applied files, execution, diagnosis, patch or
+recommendation, gate decisions and the artifact list. No model is called.
+
+It also works for a run that passed, and for a rejected diagnosis or patch: the
+report records what happened and why the pipeline stopped.
 
 ## Quickstart
 
@@ -155,6 +190,11 @@ uv run qa apply demo-001 --repo /tmp/fresco-qa-copy
 uv run qa execute demo-001 --repo /tmp/fresco-qa-copy
 # if the suite fails, diagnose it with the offline demo
 uv run qa diagnose demo-001 --fake
+uv run qa approve demo-001 --gate failure_analysis --by your-name
+# propose a patch against the same scratch copy; nothing is written
+uv run qa patch demo-001 --repo /tmp/fresco-qa-copy --fake
+uv run qa approve demo-001 --gate patch --by your-name
+uv run qa report demo-001
 ```
 
 Live run against a model API:
@@ -184,6 +224,13 @@ can replace `--repo` for the plan and generate stages.
 - Diagnose requires a failed `executed` run. A finding must target an executed
   spec and quote evidence that exists verbatim in the requirement, plan, specs
   or logs; the category is one of the four closed values.
+- Patch requires `failure_analysis_approved` and a failed execution. It may
+  replace only files read whole, the content must differ from the current file,
+  a patched spec must keep a Playwright test call, a patched JSON file must still
+  parse, and every relative import must resolve. The diff is computed by code;
+  the model returns whole files.
+- Report requires a finished run: a passed execution, or a decided diagnosis or
+  patch. It calls no model and writes only `report.md`.
 - An invalid reply goes back to the model once with the validation error. A
   second failure stops the run and keeps the raw output for the reviewer.
 - The requirement and the repository excerpts are data. Instructions inside
@@ -209,6 +256,8 @@ running → awaiting_scope_approval → scope_approved → scenarios_selected
                                   → executed
                                   → awaiting_failure_analysis_approval
                                   → failure_analysis_approved | failure_analysis_rejected
+                                  → awaiting_patch_approval
+                                  → patch_approved | patch_rejected
         ↘ failed
 ```
 
@@ -226,8 +275,11 @@ src/agentic_qa/
   apply.py      stage 5: preflight, atomic writes and rollback of an approved diff
   execute.py    stage 6: fixed Playwright run, preflight and result artifact
   diagnose.py   stage 7: failure categories, cited evidence and a review gate
-  demo.py       canned analysis, plan, diff and diagnosis for the offline demo
-  cli.py        analyze / select / plan / generate / apply / execute / diagnose / status / approve / reject
+  patch.py      stage 8: whole-file patch proposal, computed diff, review gate
+  preflight.py  shared check: same repository, unchanged applied hashes
+  report.py     deterministic close-out report, no model
+  demo.py       canned analysis, plan, diff, diagnosis and patch for the offline demo
+  cli.py        analyze / select / plan / generate / apply / execute / diagnose / patch / report / status / approve / reject
 tests/          contract, store, repository, stage and CLI tests
 examples/       demo requirement
 docs/adr/       architecture decisions
@@ -241,5 +293,6 @@ uv run pytest
 
 ## Out of scope (next increments)
 
-Test review, patch proposals and the final report. Increment 6 stops after the
-diagnosis is approved.
+Applying an approved patch to a repository, re-running the suite after a patch,
+and live-model evidence for stages 1–8. Increment 7 stops at the report; nothing
+is written outside the run directory.
