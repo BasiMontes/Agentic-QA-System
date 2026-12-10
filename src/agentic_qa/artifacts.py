@@ -23,6 +23,7 @@ from .models import (
     FailureAnalysis,
     GateDecision,
     ModelCall,
+    PatchResult,
     RepoContext,
     RunRecord,
     ScenarioSelection,
@@ -49,6 +50,11 @@ EXECUTION_STDOUT_FILE = "execution_stdout.txt"
 EXECUTION_STDERR_FILE = "execution_stderr.txt"
 FAILURE_ANALYSIS_FILE = "failure_analysis.json"
 RAW_DIAGNOSIS_OUTPUT_FILE = "raw_model_output_diagnosis.txt"
+PATCH_FILE = "patch.json"
+PATCH_DIFF_FILE = "patch.diff"
+REPO_CONTEXT_PATCH_FILE = "repo_context_patch.json"
+RAW_PATCH_OUTPUT_FILE = "raw_model_output_patch.txt"
+REPORT_FILE = "report.md"
 
 GATE_STATES = {
     "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
@@ -62,6 +68,11 @@ GATE_STATES = {
         "awaiting_failure_analysis_approval",
         "failure_analysis_approved",
         "failure_analysis_rejected",
+    ),
+    "patch": (
+        "awaiting_patch_approval",
+        "patch_approved",
+        "patch_rejected",
     ),
 }
 
@@ -104,6 +115,23 @@ def render_patch(diff: DiffProposal) -> str:
                 file.content.splitlines(),
                 fromfile="/dev/null",
                 tofile=f"b/{file.path}",
+                lineterm="",
+            )
+        )
+    return "\n".join(chunks) + "\n"
+
+
+def render_replacement_patch(files: list[tuple[str, str, str]]) -> str:
+    """Render full-file replacements as a unified diff against the current content."""
+    chunks: list[str] = []
+    for path, before, after in files:
+        chunks.append(f"diff --git a/{path} b/{path}")
+        chunks.extend(
+            unified_diff(
+                before.splitlines(),
+                after.splitlines(),
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
                 lineterm="",
             )
         )
@@ -192,6 +220,11 @@ class RunStore:
     def failure_analysis(self) -> FailureAnalysis:
         return FailureAnalysis.model_validate(
             json.loads(self.path(FAILURE_ANALYSIS_FILE).read_text(encoding="utf-8"))
+        )
+
+    def patch_result(self) -> PatchResult:
+        return PatchResult.model_validate(
+            json.loads(self.path(PATCH_FILE).read_text(encoding="utf-8"))
         )
 
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
@@ -290,6 +323,37 @@ class RunStore:
     def save_execution_logs(self, stdout: str, stderr: str) -> None:
         self.path(EXECUTION_STDOUT_FILE).write_text(stdout, encoding="utf-8")
         self.path(EXECUTION_STDERR_FILE).write_text(stderr, encoding="utf-8")
+
+    def complete_patch(
+        self, result: PatchResult, patch_text: str | None, calls: list[ModelCall]
+    ) -> RunRecord:
+        record = self.record()
+        if record.status != "failure_analysis_approved":
+            raise GateError(
+                f"run {self.run_id} is {record.status}, "
+                "not failure_analysis_approved"
+            )
+        _write_json(self.path(PATCH_FILE), result.model_dump(mode="json"))
+        if patch_text is not None:
+            self.path(PATCH_DIFF_FILE).write_text(patch_text, encoding="utf-8")
+        decisions = self.decisions()
+        if not any(decision.gate == "patch" for decision in decisions):
+            decisions.append(GateDecision(gate="patch", status="pending"))
+            _write_json(
+                self.path(DECISIONS_FILE),
+                [item.model_dump(mode="json") for item in decisions],
+            )
+        return self._save_record(
+            record,
+            status="awaiting_patch_approval",
+            stage="patch",
+            calls=record.calls + calls,
+        )
+
+    def save_report(self, markdown: str) -> Path:
+        path = self.path(REPORT_FILE)
+        path.write_text(markdown, encoding="utf-8")
+        return path
 
     def complete_failure_analysis(
         self, analysis: FailureAnalysis, calls: list[ModelCall]
