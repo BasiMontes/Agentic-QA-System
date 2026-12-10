@@ -19,6 +19,9 @@ from .artifacts import (
     APPLY_FILE,
     DIFF_FILE,
     DIFF_PATCH_FILE,
+    EXECUTION_FILE,
+    EXECUTION_STDERR_FILE,
+    EXECUTION_STDOUT_FILE,
     PLAN_FILE,
     SELECTION_FILE,
     GateError,
@@ -27,6 +30,7 @@ from .artifacts import (
 )
 from .demo import demo_analysis_json, demo_diff_json, demo_plan_json
 from .diff import DiffError, generate_diff
+from .execute import ExecuteError, execute_applied
 from .llm import ModelClient, ModelError, ModelResponse, OpenAICompatibleClient
 from .plan import PlanError, plan_test_cases
 from .repo import RepoError, RepoReader
@@ -135,6 +139,24 @@ def build_parser() -> argparse.ArgumentParser:
     apply_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     apply_cmd.set_defaults(func=_cmd_apply)
 
+    execute_cmd = sub.add_parser(
+        "execute", help="stage 6: run the applied specs and record the result"
+    )
+    execute_cmd.add_argument("run_id")
+    execute_cmd.add_argument(
+        "--repo",
+        type=Path,
+        help="path to the repository under test (or QA_REPO_PATH)",
+    )
+    execute_cmd.add_argument(
+        "--timeout",
+        type=float,
+        default=900.0,
+        help="seconds before Playwright is killed (default: 900)",
+    )
+    execute_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
+    execute_cmd.set_defaults(func=_cmd_execute)
+
     status_cmd = sub.add_parser("status", help="show a run and its gates")
     status_cmd.add_argument("run_id")
     status_cmd.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
@@ -198,6 +220,24 @@ def _print_apply(store: RunStore) -> None:
     print(f"applied:     {len(result.files)} new files in {result.repo}")
     for file in result.files:
         print(f"  {file.path} ({file.bytes} bytes)")
+
+
+def _print_execution(store: RunStore) -> None:
+    result = store.execution()
+    if result.timed_out:
+        verdict = "timed out"
+    else:
+        verdict = "passed" if result.passed else "failed"
+    print(
+        f"execution:   {verdict} "
+        f"(exit {result.exit_code}, {result.duration_ms} ms)"
+    )
+    for path in result.paths:
+        print(f"  {path}")
+    print(
+        f"logs:        {store.path(EXECUTION_STDOUT_FILE)} "
+        f"and {store.path(EXECUTION_STDERR_FILE)}"
+    )
 
 
 def _print_record(store: RunStore) -> None:
@@ -391,7 +431,35 @@ def _cmd_apply(args: argparse.Namespace) -> int:
     print()
     _print_record(store)
     print()
-    print("the new specs are in the repository; executing them is a later increment.")
+    print("after applying the diff, execute the new specs:")
+    print(f"  qa execute {store.run_id} --repo <path-to-project-a>")
+    return 0
+
+
+def _cmd_execute(args: argparse.Namespace) -> int:
+    repo_path = args.repo
+    if repo_path is None:
+        env_path = os.environ.get("QA_REPO_PATH")
+        if not env_path:
+            raise ExecuteError(
+                "pass --repo or set QA_REPO_PATH to the repository under test"
+            )
+        repo_path = Path(env_path)
+
+    reader = RepoReader(repo_path)
+    store = RunStore.load(args.runs_dir, args.run_id)
+    try:
+        execute_applied(store, reader, timeout=args.timeout)
+    except ExecuteError:
+        print(f"run: {store.run_id} failed; artifacts kept in {store.dir}")
+        raise
+
+    print(f"run: {store.run_id} ({store.dir})")
+    _print_execution(store)
+    print()
+    _print_record(store)
+    print()
+    print("the execution result is an artifact; failure analysis is a later increment.")
     return 0
 
 
@@ -414,6 +482,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if store.path(APPLY_FILE).exists():
         print()
         _print_apply(store)
+    if store.path(EXECUTION_FILE).exists():
+        print()
+        _print_execution(store)
     return 0
 
 
@@ -449,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
         PlanError,
         DiffError,
         ApplyError,
+        ExecuteError,
         ModelError,
         RepoError,
         OSError,
