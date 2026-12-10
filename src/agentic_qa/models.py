@@ -30,7 +30,7 @@ FailureCategory = Literal[
     "environment",
     "ambiguous_requirement",
 ]
-GateName = Literal["scope", "test_plan", "diff", "failure_analysis", "merge"]
+GateName = Literal["scope", "test_plan", "diff", "failure_analysis", "patch", "merge"]
 GateStatus = Literal["pending", "approved", "rejected"]
 RunStatus = Literal[
     "running",
@@ -49,6 +49,9 @@ RunStatus = Literal[
     "awaiting_failure_analysis_approval",
     "failure_analysis_approved",
     "failure_analysis_rejected",
+    "awaiting_patch_approval",
+    "patch_approved",
+    "patch_rejected",
     "failed",
 ]
 
@@ -312,6 +315,77 @@ class FailureAnalysis(StrictModel):
         return self
 
 
+class PatchFile(StrictModel):
+    """One file replaced as a whole. The diff is computed by code, not the model."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    path: str = Field(min_length=1)
+    rationale: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+
+    @field_validator("path")
+    @classmethod
+    def _path_stays_inside(cls, path: str) -> str:
+        pure = PurePosixPath(path)
+        if pure.is_absolute() or ".." in pure.parts or not pure.parts:
+            raise ValueError(f"invalid repository path: {path!r}")
+        return path
+
+    @field_validator("content")
+    @classmethod
+    def _content_is_not_blank(cls, content: str) -> str:
+        if not content.strip():
+            raise ValueError("patched content cannot be blank")
+        return content
+
+
+class PatchProposal(StrictModel):
+    """A proposed remediation: a patch, or a recommendation when no patch fits."""
+
+    summary: str = Field(min_length=1)
+    files: list[PatchFile] = Field(default_factory=list)
+    recommendation: str | None = None
+    open_questions: list[str] = Field(default_factory=list)
+
+    @field_validator("recommendation")
+    @classmethod
+    def _recommendation_is_not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value:
+            raise ValueError("a recommendation cannot be blank")
+        return value
+
+    @model_validator(mode="after")
+    def _patch_or_recommendation(self) -> PatchProposal:
+        if bool(self.files) == bool(self.recommendation):
+            raise ValueError("propose files or a recommendation, exactly one")
+        paths = [file.path for file in self.files]
+        if len(paths) != len(set(paths)):
+            raise ValueError("a patch may replace each file only once")
+        return self
+
+
+class PatchFileRecord(PatchFile):
+    base_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PatchResult(StrictModel):
+    """What the patch stage proposed, with the base hash it was built against."""
+
+    repo: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+    files: list[PatchFileRecord] = Field(default_factory=list)
+    recommendation: str | None = None
+    open_questions: list[str] = Field(default_factory=list)
+    proposed_at: datetime
+
+    @model_validator(mode="after")
+    def _patch_or_recommendation(self) -> PatchResult:
+        if bool(self.files) == bool(self.recommendation):
+            raise ValueError("a patch result carries files or a recommendation")
+        return self
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -341,7 +415,7 @@ class GateDecision(StrictModel):
 class RunRecord(StrictModel):
     run_id: str
     stage: Literal[
-        "analyze", "plan", "diff", "apply", "execute", "diagnose"
+        "analyze", "plan", "diff", "apply", "execute", "diagnose", "patch"
     ] = "analyze"
     status: RunStatus = "running"
     created_at: datetime

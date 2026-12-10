@@ -6,6 +6,7 @@ from agentic_qa.models import (
     ExecutionResult,
     FailureAnalysis,
     GateDecision,
+    PatchProposal,
     Requirement,
     DiffProposal,
 )
@@ -158,4 +159,55 @@ def test_failure_analysis_allows_one_finding_per_spec():
                 "findings": [failure_finding(), failure_finding()],
                 "open_questions": [],
             }
+        )
+
+
+def patch_file(**overrides):
+    payload = {
+        "path": "tests/e2e/generated/tc-1.test.ts",
+        "rationale": "The assertion checks the wrong title.",
+        "content": "import { test } from '@playwright/test';\ntest('x', () => {});\n",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def patch_proposal(**overrides):
+    payload = {
+        "summary": "Fix the assertion.",
+        "files": [patch_file()],
+        "recommendation": None,
+        "open_questions": [],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_patch_proposal_needs_files_or_a_recommendation():
+    with pytest.raises(ValidationError, match="exactly one"):
+        PatchProposal.model_validate(patch_proposal(files=[]))
+    with pytest.raises(ValidationError, match="exactly one"):
+        PatchProposal.model_validate(
+            patch_proposal(recommendation="Fix the app.")
+        )
+
+
+def test_patch_proposal_rejects_blank_content():
+    with pytest.raises(ValidationError, match="cannot be blank"):
+        PatchProposal.model_validate(
+            patch_proposal(files=[patch_file(content="  \n")])
+        )
+
+
+def test_patch_proposal_rejects_a_path_that_escapes():
+    with pytest.raises(ValidationError, match="invalid repository path"):
+        PatchProposal.model_validate(
+            patch_proposal(files=[patch_file(path="../secret.test.ts")])
+        )
+
+
+def test_patch_proposal_replaces_each_file_once():
+    with pytest.raises(ValidationError, match="only once"):
+        PatchProposal.model_validate(
+            patch_proposal(files=[patch_file(), patch_file()])
         )
