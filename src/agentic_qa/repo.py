@@ -119,9 +119,14 @@ class RepoReader:
             raise RepoError(f"file type not allowed: {relative!r}")
         return target
 
-    def framework_context(self) -> RepoBundle:
+    def framework_context(
+        self, *, priority_paths: tuple[str, ...] = ()
+    ) -> RepoBundle:
         available = set(self.files())
-        candidates: list[str] = [path for path in PRIORITY_FILES if path in available]
+        candidates: list[str] = [
+            path for path in priority_paths if path in available
+        ]
+        candidates += [path for path in PRIORITY_FILES if path in available]
         candidates += sorted(
             path
             for path in available
