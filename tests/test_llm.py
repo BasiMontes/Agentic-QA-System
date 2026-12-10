@@ -85,3 +85,35 @@ def test_account_call_records_tokens_cost_and_latency():
     assert call.provider == "fake"
     assert call.cost_usd == pytest.approx(5.25)
     assert call.latency_ms == 1234
+
+
+def test_from_env_defaults_the_timeout(monkeypatch):
+    from agentic_qa.llm import DEFAULT_TIMEOUT
+
+    monkeypatch.setenv("QA_MODEL_API_KEY", "secret")
+    monkeypatch.delenv("QA_MODEL_TIMEOUT", raising=False)
+
+    assert OpenAICompatibleClient.from_env().timeout == DEFAULT_TIMEOUT
+
+
+def test_from_env_reads_the_timeout(monkeypatch):
+    monkeypatch.setenv("QA_MODEL_API_KEY", "secret")
+    monkeypatch.setenv("QA_MODEL_TIMEOUT", "300")
+
+    assert OpenAICompatibleClient.from_env().timeout == 300.0
+
+
+def test_from_env_rejects_a_bad_timeout(monkeypatch):
+    monkeypatch.setenv("QA_MODEL_API_KEY", "secret")
+    monkeypatch.setenv("QA_MODEL_TIMEOUT", "fast")
+
+    with pytest.raises(ModelError, match="QA_MODEL_TIMEOUT must be a number"):
+        OpenAICompatibleClient.from_env()
+
+
+def test_from_env_rejects_a_non_positive_timeout(monkeypatch):
+    monkeypatch.setenv("QA_MODEL_API_KEY", "secret")
+    monkeypatch.setenv("QA_MODEL_TIMEOUT", "0")
+
+    with pytest.raises(ModelError, match="greater than zero"):
+        OpenAICompatibleClient.from_env()

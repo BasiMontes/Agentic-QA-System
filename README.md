@@ -206,7 +206,9 @@ uv run qa analyze examples/requirement.md
 
 Any OpenAI-compatible endpoint works: OpenAI, Gemini, DeepSeek, OpenRouter,
 Groq, Ollama. Swapping providers is a base URL and a model name. `QA_REPO_PATH`
-can replace `--repo` for the plan and generate stages.
+can replace `--repo` for the plan and generate stages. `QA_MODEL_TIMEOUT` sets
+the seconds to wait for one reply (default 90); raise it when a large repository
+bundle makes the model slower.
 
 ## Contract rules
 
