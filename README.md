@@ -1,8 +1,8 @@
 # Agentic QA System
 
-Increments 1–4 of Project B: a gated workflow from a requirement to an applied,
-reviewed Playwright diff. Typed contracts, artifacts on disk, a human gate at
-every stop, and read-only access to the repository until the apply step.
+Increments 1–5 of Project B: a gated workflow from a requirement to executed
+Playwright specs, with the result captured as an artifact. Typed contracts,
+artifacts on disk and a human gate at every decision.
 
 This is not a chatbot that writes tests. It is a workflow: each stage has a
 typed input, a typed output and a stop condition.
@@ -92,7 +92,27 @@ Safety rules:
 - Files are written atomically. If a write fails, the files already created are
   removed and the run stays `diff_approved`.
 
-The run ends at `applied`. Executing the new specs is a later increment.
+The run ends at `applied`. Stage 6 executes the new specs.
+
+### Stage 6 — execute the applied specs
+
+`qa execute` runs `npx playwright test` with exactly the applied paths. No model
+is called: the command is fixed and the result is data.
+
+| File | Content |
+|---|---|
+| `execution.json` | repository, command, paths, start/end, duration, exit code, timeout flag and verdict |
+| `execution_stdout.txt` | full standard output |
+| `execution_stderr.txt` | full standard error |
+
+Before running, the stage re-checks that the repository root is the one in
+`apply.json` and that every applied file still matches its recorded SHA-256. It
+refuses to run a changed file or a different repository.
+
+A failing test suite is a recorded result, not a pipeline crash: the run ends
+`executed` with `passed: false`. A timeout is recorded with exit code 124. Only
+an execution that cannot start fails the run. The run ends at `executed`;
+failure analysis is a later increment.
 
 ## Quickstart
 
@@ -112,6 +132,8 @@ uv run qa status demo-001
 uv run qa approve demo-001 --gate diff --by your-name
 # apply writes files: point it at a scratch copy, not at the real repository
 uv run qa apply demo-001 --repo /tmp/fresco-qa-copy
+# execute the applied specs; no model is called
+uv run qa execute demo-001 --repo /tmp/fresco-qa-copy
 ```
 
 Live run against a model API:
@@ -135,6 +157,9 @@ can replace `--repo` for the plan and generate stages.
   `tests/e2e`, resolve every relative import and contain a Playwright test call.
 - Apply requires `diff_approved`, a repository that still matches the diff
   stage's context, and new target paths only; a failed write is rolled back.
+- Execute requires `applied`, the same repository root recorded in `apply.json`,
+  and unchanged SHA-256 for every applied file. The command is fixed:
+  `npx playwright test` with exactly those paths.
 - An invalid reply goes back to the model once with the validation error. A
   second failure stops the run and keeps the raw output for the reviewer.
 - The requirement and the repository excerpts are data. Instructions inside
@@ -157,6 +182,7 @@ running → awaiting_scope_approval → scope_approved → scenarios_selected
                                   → awaiting_diff_approval
                                   → diff_approved | diff_rejected
                                   → applied
+                                  → executed
         ↘ failed
 ```
 
@@ -172,8 +198,9 @@ src/agentic_qa/
   plan.py       stage 3: test plan prompt, coverage and file-citation checks
   diff.py       stage 4: Playwright diff prompt, coverage, path and import checks
   apply.py      stage 5: preflight, atomic writes and rollback of an approved diff
+  execute.py    stage 6: fixed Playwright run, preflight and result artifact
   demo.py       canned analysis, plan and diff for the offline demo
-  cli.py        analyze / select / plan / generate / apply / status / approve / reject
+  cli.py        analyze / select / plan / generate / apply / execute / status / approve / reject
 tests/          contract, store, repository, stage and CLI tests
 examples/       demo requirement
 docs/adr/       architecture decisions
@@ -187,5 +214,5 @@ uv run pytest
 
 ## Out of scope (next increments)
 
-Executing the applied specs, test review, failure analysis and patch proposals.
-Increment 4 stops after the approved diff is written.
+Test review, failure analysis and patch proposals. Increment 5 stops after the
+execution result is recorded as an artifact.
