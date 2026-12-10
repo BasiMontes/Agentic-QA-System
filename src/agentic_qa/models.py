@@ -24,7 +24,13 @@ ScenarioType = Literal[
     "accessibility",
     "performance",
 ]
-GateName = Literal["scope", "test_plan", "diff", "merge"]
+FailureCategory = Literal[
+    "product_bug",
+    "test_defect",
+    "environment",
+    "ambiguous_requirement",
+]
+GateName = Literal["scope", "test_plan", "diff", "failure_analysis", "merge"]
 GateStatus = Literal["pending", "approved", "rejected"]
 RunStatus = Literal[
     "running",
@@ -40,6 +46,9 @@ RunStatus = Literal[
     "diff_rejected",
     "applied",
     "executed",
+    "awaiting_failure_analysis_approval",
+    "failure_analysis_approved",
+    "failure_analysis_rejected",
     "failed",
 ]
 
@@ -273,6 +282,36 @@ class ExecutionResult(StrictModel):
         return self
 
 
+class FailureFinding(StrictModel):
+    """One cause of failure, tied to a spec and to quoted evidence."""
+
+    test: str = Field(pattern=SPEC_PATH_PATTERN)
+    category: FailureCategory
+    summary: str = Field(min_length=1)
+    evidence: list[str] = Field(min_length=1)
+
+    @field_validator("evidence")
+    @classmethod
+    def _evidence_is_not_blank(cls, lines: list[str]) -> list[str]:
+        if any(not line for line in lines):
+            raise ValueError("evidence lines cannot be blank")
+        return lines
+
+
+class FailureAnalysis(StrictModel):
+    """A diagnosis of a failed execution. It proposes, it does not fix."""
+
+    findings: list[FailureFinding] = Field(min_length=1)
+    open_questions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_finding_per_spec(self) -> FailureAnalysis:
+        tests = [finding.test for finding in self.findings]
+        if len(tests) != len(set(tests)):
+            raise ValueError("at most one finding per spec path")
+        return self
+
+
 class ModelCall(StrictModel):
     provider: str
     model: str
@@ -301,7 +340,9 @@ class GateDecision(StrictModel):
 
 class RunRecord(StrictModel):
     run_id: str
-    stage: Literal["analyze", "plan", "diff", "apply", "execute"] = "analyze"
+    stage: Literal[
+        "analyze", "plan", "diff", "apply", "execute", "diagnose"
+    ] = "analyze"
     status: RunStatus = "running"
     created_at: datetime
     updated_at: datetime

@@ -20,6 +20,7 @@ from .models import (
     ApplyResult,
     DiffProposal,
     ExecutionResult,
+    FailureAnalysis,
     GateDecision,
     ModelCall,
     RepoContext,
@@ -46,6 +47,8 @@ APPLY_FILE = "apply.json"
 EXECUTION_FILE = "execution.json"
 EXECUTION_STDOUT_FILE = "execution_stdout.txt"
 EXECUTION_STDERR_FILE = "execution_stderr.txt"
+FAILURE_ANALYSIS_FILE = "failure_analysis.json"
+RAW_DIAGNOSIS_OUTPUT_FILE = "raw_model_output_diagnosis.txt"
 
 GATE_STATES = {
     "scope": ("awaiting_scope_approval", "scope_approved", "scope_rejected"),
@@ -55,6 +58,11 @@ GATE_STATES = {
         "test_plan_rejected",
     ),
     "diff": ("awaiting_diff_approval", "diff_approved", "diff_rejected"),
+    "failure_analysis": (
+        "awaiting_failure_analysis_approval",
+        "failure_analysis_approved",
+        "failure_analysis_rejected",
+    ),
 }
 
 
@@ -181,6 +189,11 @@ class RunStore:
             json.loads(self.path(EXECUTION_FILE).read_text(encoding="utf-8"))
         )
 
+    def failure_analysis(self) -> FailureAnalysis:
+        return FailureAnalysis.model_validate(
+            json.loads(self.path(FAILURE_ANALYSIS_FILE).read_text(encoding="utf-8"))
+        )
+
     def _save_record(self, record: RunRecord, **changes: object) -> RunRecord:
         payload = record.model_dump(mode="json")
         payload.update(changes)
@@ -277,6 +290,29 @@ class RunStore:
     def save_execution_logs(self, stdout: str, stderr: str) -> None:
         self.path(EXECUTION_STDOUT_FILE).write_text(stdout, encoding="utf-8")
         self.path(EXECUTION_STDERR_FILE).write_text(stderr, encoding="utf-8")
+
+    def complete_failure_analysis(
+        self, analysis: FailureAnalysis, calls: list[ModelCall]
+    ) -> RunRecord:
+        record = self.record()
+        if record.status != "executed":
+            raise GateError(f"run {self.run_id} is {record.status}, not executed")
+        _write_json(
+            self.path(FAILURE_ANALYSIS_FILE), analysis.model_dump(mode="json")
+        )
+        decisions = self.decisions()
+        if not any(decision.gate == "failure_analysis" for decision in decisions):
+            decisions.append(GateDecision(gate="failure_analysis", status="pending"))
+            _write_json(
+                self.path(DECISIONS_FILE),
+                [item.model_dump(mode="json") for item in decisions],
+            )
+        return self._save_record(
+            record,
+            status="awaiting_failure_analysis_approval",
+            stage="diagnose",
+            calls=record.calls + calls,
+        )
 
     def fail(
         self, error: str, calls: list[ModelCall], stage: str | None = None
