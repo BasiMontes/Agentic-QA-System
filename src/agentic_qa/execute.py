@@ -8,7 +8,6 @@ result belongs to the code this workflow wrote.
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
 import time
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from typing import Protocol
 
 from .artifacts import RunStore
 from .models import ExecutionResult
+from .preflight import PreflightError, verified_applied_paths
 from .repo import RepoReader
 
 PLAYWRIGHT_TIMEOUT_SECONDS = 900.0
@@ -73,24 +73,6 @@ class SubprocessRunner:
         )
 
 
-def _applied_paths(store: RunStore, reader: RepoReader) -> list[str]:
-    applied = store.apply_result()
-    if Path(applied.repo).resolve() != reader.root:
-        raise ExecuteError(
-            f"the run was applied to {applied.repo}, not to {reader.root}"
-        )
-    paths: list[str] = []
-    for file in applied.files:
-        target = reader.root / file.path
-        if not target.is_file():
-            raise ExecuteError(f"applied file is missing: {file.path}")
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        if digest != file.sha256:
-            raise ExecuteError(f"applied file changed since apply: {file.path}")
-        paths.append(file.path)
-    return paths
-
-
 def execute_applied(
     store: RunStore,
     reader: RepoReader,
@@ -102,7 +84,10 @@ def execute_applied(
     if record.status != "applied":
         raise ExecuteError(f"run {store.run_id} is {record.status}, not applied")
 
-    paths = _applied_paths(store, reader)
+    try:
+        paths = verified_applied_paths(store, reader)
+    except PreflightError as exc:
+        raise ExecuteError(str(exc)) from exc
     argv = ["npx", "playwright", "test", *paths]
     started_at = datetime.now(timezone.utc)
     started = time.perf_counter()
