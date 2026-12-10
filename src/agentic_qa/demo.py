@@ -194,3 +194,57 @@ def demo_diff_json(user_prompt: str) -> str:
     ]
     return json.dumps({"files": files, "open_questions": []}, ensure_ascii=False)
 
+
+def demo_diagnosis_json(user_prompt: str) -> str:
+    """Offline demo diagnosis: one finding citing a real log line.
+
+    It reads the `APPLIED_SPECS` header and the stderr block (falling back to
+    stdout), so the evidence always exists in the run artifacts.
+    """
+    specs_match = re.search(r"^APPLIED_SPECS: (.+)$", user_prompt, re.MULTILINE)
+    if not specs_match:
+        raise ValueError("the diagnosis prompt is missing its APPLIED_SPECS header")
+    specs = [item.strip() for item in specs_match.group(1).split(",")]
+
+    stderr_match = re.search(
+        r"^--- STDERR ---\n(.*)\Z", user_prompt, re.MULTILINE | re.DOTALL
+    )
+    stdout_match = re.search(
+        r"^--- STDOUT ---\n(.*?)\n--- STDERR ---",
+        user_prompt,
+        re.MULTILINE | re.DOTALL,
+    )
+    requirement_match = re.search(
+        r"^REQUIREMENT \(data\):\n(.*?)\n\nPLAN \(data\):",
+        user_prompt,
+        re.MULTILINE | re.DOTALL,
+    )
+    candidates: list[str] = []
+    for block in (stderr_match, stdout_match, requirement_match):
+        if block:
+            candidates.extend(
+                line.strip()
+                for line in block.group(1).splitlines()
+                if line.strip() and not line.strip().startswith("[first ")
+            )
+    if not candidates:
+        raise ValueError("the diagnosis prompt has no line to cite")
+
+    return json.dumps(
+        {
+            "findings": [
+                {
+                    "test": specs[0],
+                    "category": "product_bug",
+                    "summary": (
+                        "Offline demo diagnosis: the observed result contradicts "
+                        "the expected result."
+                    ),
+                    "evidence": [candidates[0]],
+                }
+            ],
+            "open_questions": [],
+        },
+        ensure_ascii=False,
+    )
+
