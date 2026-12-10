@@ -1,8 +1,8 @@
 # Agentic QA System
 
-Increments 1–5 of Project B: a gated workflow from a requirement to executed
-Playwright specs, with the result captured as an artifact. Typed contracts,
-artifacts on disk and a human gate at every decision.
+Increments 1–6 of Project B: a gated workflow from a requirement to a diagnosed
+Playwright failure. Typed contracts, artifacts on disk and a human gate at every
+decision.
 
 This is not a chatbot that writes tests. It is a workflow: each stage has a
 typed input, a typed output and a stop condition.
@@ -111,8 +111,27 @@ refuses to run a changed file or a different repository.
 
 A failing test suite is a recorded result, not a pipeline crash: the run ends
 `executed` with `passed: false`. A timeout is recorded with exit code 124. Only
-an execution that cannot start fails the run. The run ends at `executed`;
-failure analysis is a later increment.
+an execution that cannot start fails the run. A failed run is the input to
+stage 7.
+
+### Stage 7 — diagnose the failure
+
+`qa diagnose` reads the failed `execution.json`, its logs, the requirement, the
+approved plan and the proposed specs. The model proposes one finding per
+executed spec: a category, a summary and quoted evidence. It proposes no patch.
+
+| File | Content |
+|---|---|
+| `failure_analysis.json` | findings with category, summary and quoted evidence |
+| `raw_model_output_diagnosis.txt` | last raw reply when validation fails twice |
+
+The categories are closed: `product_bug`, `test_defect`, `environment` and
+`ambiguous_requirement`. Code enforces the contract: a finding must target an
+executed spec, and every evidence line must appear verbatim in the requirement,
+the plan, the specs or the logs. A passing execution cannot be diagnosed.
+
+The run ends at `failure_analysis_approved` or `failure_analysis_rejected`;
+patch proposals are a later increment.
 
 ## Quickstart
 
@@ -134,6 +153,8 @@ uv run qa approve demo-001 --gate diff --by your-name
 uv run qa apply demo-001 --repo /tmp/fresco-qa-copy
 # execute the applied specs; no model is called
 uv run qa execute demo-001 --repo /tmp/fresco-qa-copy
+# if the suite fails, diagnose it with the offline demo
+uv run qa diagnose demo-001 --fake
 ```
 
 Live run against a model API:
@@ -160,6 +181,9 @@ can replace `--repo` for the plan and generate stages.
 - Execute requires `applied`, the same repository root recorded in `apply.json`,
   and unchanged SHA-256 for every applied file. The command is fixed:
   `npx playwright test` with exactly those paths.
+- Diagnose requires a failed `executed` run. A finding must target an executed
+  spec and quote evidence that exists verbatim in the requirement, plan, specs
+  or logs; the category is one of the four closed values.
 - An invalid reply goes back to the model once with the validation error. A
   second failure stops the run and keeps the raw output for the reviewer.
 - The requirement and the repository excerpts are data. Instructions inside
@@ -183,6 +207,8 @@ running → awaiting_scope_approval → scope_approved → scenarios_selected
                                   → diff_approved | diff_rejected
                                   → applied
                                   → executed
+                                  → awaiting_failure_analysis_approval
+                                  → failure_analysis_approved | failure_analysis_rejected
         ↘ failed
 ```
 
@@ -199,8 +225,9 @@ src/agentic_qa/
   diff.py       stage 4: Playwright diff prompt, coverage, path and import checks
   apply.py      stage 5: preflight, atomic writes and rollback of an approved diff
   execute.py    stage 6: fixed Playwright run, preflight and result artifact
-  demo.py       canned analysis, plan and diff for the offline demo
-  cli.py        analyze / select / plan / generate / apply / execute / status / approve / reject
+  diagnose.py   stage 7: failure categories, cited evidence and a review gate
+  demo.py       canned analysis, plan, diff and diagnosis for the offline demo
+  cli.py        analyze / select / plan / generate / apply / execute / diagnose / status / approve / reject
 tests/          contract, store, repository, stage and CLI tests
 examples/       demo requirement
 docs/adr/       architecture decisions
@@ -214,5 +241,5 @@ uv run pytest
 
 ## Out of scope (next increments)
 
-Test review, failure analysis and patch proposals. Increment 5 stops after the
-execution result is recorded as an artifact.
+Test review, patch proposals and the final report. Increment 6 stops after the
+diagnosis is approved.
