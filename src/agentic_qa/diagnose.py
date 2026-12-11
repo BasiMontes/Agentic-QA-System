@@ -9,6 +9,7 @@ diagnosis stops at a human gate.
 from __future__ import annotations
 
 import json
+import re
 import time
 from textwrap import dedent
 
@@ -103,6 +104,18 @@ def _bounded(text: str, limit: int = MAX_LOG_CHARS) -> str:
         return text
     omitted = len(text) - limit
     return f"[first {omitted} chars omitted]\n{text[-limit:]}"
+
+
+# Playwright emits ANSI colour codes (e.g. \x1b[31m) in its terminal output.
+# The model reproduces them imperfectly (dropping the ESC byte), so verbatim
+# evidence quotes would never match the run artifacts. Strip them from the logs
+# the model reads and from the corpus the validator compares against, so both
+# sides see plain text.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
 
 
 def build_user_prompt(
@@ -208,8 +221,8 @@ def diagnose_failures(
     spec_text = _spec_text(store.diff())
     stdout_path = store.path(EXECUTION_STDOUT_FILE)
     stderr_path = store.path(EXECUTION_STDERR_FILE)
-    stdout = stdout_path.read_text(encoding="utf-8") if stdout_path.exists() else ""
-    stderr = stderr_path.read_text(encoding="utf-8") if stderr_path.exists() else ""
+    stdout = _strip_ansi(stdout_path.read_text(encoding="utf-8")) if stdout_path.exists() else ""
+    stderr = _strip_ansi(stderr_path.read_text(encoding="utf-8")) if stderr_path.exists() else ""
     corpus = "\n\n".join([requirement, plan_text, spec_text, stdout, stderr])
 
     system_prompt = build_system_prompt()
