@@ -232,3 +232,12 @@ def test_demo_diagnosis_falls_back_to_the_requirement():
     payload = json.loads(demo_diagnosis_json(prompt))
 
     assert payload["findings"][0]["evidence"] == ["# REQ-1 Weekly menu"]
+
+
+def test_strip_ansi_removes_playwright_colour_codes():
+    from agentic_qa.diagnose import _strip_ansi
+
+    coloured = "\x1b[31m---- 🔴 Error:\x1b[0m Error: Recipe \"Migas\" should not contain gluten\x1b[K"
+    plain = "---- 🔴 Error: Error: Recipe \"Migas\" should not contain gluten"
+    assert _strip_ansi(coloured) == plain
+    assert _strip_ansi("no colours here") == "no colours here"
