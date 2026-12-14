@@ -242,6 +242,13 @@ def demo_diagnosis_json(user_prompt: str) -> str:
                         "the expected result."
                     ),
                     "evidence": [candidates[0]],
+                    "premises": [
+                        {
+                            "claim": "The requirement states the expected result.",
+                            "source": "requirement",
+                            "verified": True,
+                        }
+                    ],
                 }
             ],
             "open_questions": [],

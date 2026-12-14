@@ -378,6 +378,32 @@ class RunStore:
             calls=record.calls + calls,
         )
 
+    def retry_diagnosis(self) -> RunRecord:
+        """Reopen a run whose execution finished but whose diagnosis is unusable.
+
+        The execution artifacts are immutable, so a failed or still-unapproved
+        diagnose stage can be retried from them after a validator or model
+        defect is fixed. Any other stage stays where it is: the code it would
+        diagnose was not written or not executed.
+        """
+        record = self.record()
+        retryable = record.status in {
+            "failed",
+            "awaiting_failure_analysis_approval",
+        }
+        if not retryable or record.stage != "diagnose":
+            raise GateError(
+                f"run {self.run_id} is {record.status} at {record.stage}, "
+                "not a failed or unapproved diagnose"
+            )
+        if not self.path(EXECUTION_FILE).exists():
+            raise GateError(
+                f"run {self.run_id} has no execution artifact to diagnose"
+            )
+        return self._save_record(
+            record, status="executed", stage="execute", error=None
+        )
+
     def fail(
         self, error: str, calls: list[ModelCall], stage: str | None = None
     ) -> RunRecord:

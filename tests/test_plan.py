@@ -132,3 +132,18 @@ def test_model_error_fails_the_plan_stage(tmp_path):
     record = store.record()
     assert record.status == "failed"
     assert record.stage == "plan"
+
+
+def test_plan_cannot_invent_profile_allergens(tmp_path):
+    store = ready_store(tmp_path)
+    reader = RepoReader(make_repo(tmp_path))
+    files = reader.framework_context().context.files
+    payload = plan_payload(files=tuple(files), selected=("SC-1", "SC-2"))
+    payload["cases"][0]["data"] = {"allergens": "cacahuete, gluten"}
+    invented = json.dumps(payload, ensure_ascii=False)
+    client = FakeClient([invented, invented])
+
+    with pytest.raises(PlanError, match="read at runtime"):
+        plan_test_cases(store, reader, client)
+
+    assert "not invented in plan data" in client.prompts[1]

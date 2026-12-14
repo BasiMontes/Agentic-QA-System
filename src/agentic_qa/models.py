@@ -30,6 +30,20 @@ FailureCategory = Literal[
     "environment",
     "ambiguous_requirement",
 ]
+PremiseSource = Literal[
+    "requirement",
+    "profile",
+    "database",
+    "execution",
+    "spec",
+    "plan",
+    "unknown",
+]
+# Only the requirement is available to the diagnosis stage as a source that the
+# generated spec did not write. Profile and database values are not fetched yet,
+# and execution logs repeat whatever the test asserted, so they cannot verify an
+# input premise. Extend this set only when the stage actually receives the data.
+INDEPENDENT_PREMISE_SOURCES = frozenset({"requirement"})
 GateName = Literal["scope", "test_plan", "diff", "failure_analysis", "patch", "merge"]
 GateStatus = Literal["pending", "approved", "rejected"]
 RunStatus = Literal[
@@ -285,6 +299,19 @@ class ExecutionResult(StrictModel):
         return self
 
 
+class Premise(StrictModel):
+    """One input datum the test assumes, and where that datum comes from.
+
+    A `product_bug` claim is only allowed when every premise is verified by the
+    requirement. The generated spec, the plan and the execution log cannot
+    verify an input datum; profile and database values are not fetched yet.
+    """
+
+    claim: str = Field(min_length=1)
+    source: PremiseSource
+    verified: bool
+
+
 class FailureFinding(StrictModel):
     """One cause of failure, tied to a spec and to quoted evidence."""
 
@@ -292,6 +319,7 @@ class FailureFinding(StrictModel):
     category: FailureCategory
     summary: str = Field(min_length=1)
     evidence: list[str] = Field(min_length=1)
+    premises: list[Premise] = Field(default_factory=list)
 
     @field_validator("evidence")
     @classmethod

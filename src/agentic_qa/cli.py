@@ -557,9 +557,14 @@ def _cmd_execute(args: argparse.Namespace) -> int:
 
 def _cmd_diagnose(args: argparse.Namespace) -> int:
     store = RunStore.load(args.runs_dir, args.run_id)
-    status = store.record().status
-    if status != "executed":
-        raise DiagnoseError(f"run {store.run_id} is {status}, not executed")
+    record = store.record()
+    if record.status != "executed":
+        try:
+            store.retry_diagnosis()
+        except GateError as exc:
+            raise DiagnoseError(
+                f"run {store.run_id} is {record.status}, not executed"
+            ) from exc
     if store.execution().passed:
         raise DiagnoseError("the execution passed; there is nothing to diagnose")
 

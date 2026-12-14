@@ -34,12 +34,18 @@ PRIORITY_FILES = (
     "playwright.config.ts",
     "kata-manifest.json",
     "config/variables.ts",
+    # Profile data (allergens, diet) is read at runtime from this API, so the
+    # generator must see it even when the component budget is nearly full.
+    "tests/components/api/ProfilesApi.ts",
+    "api/schemas/profiles.types.ts",
 )
 COMPONENT_PREFIX = "tests/components/"
 SPEC_PREFIX = "tests/e2e/"
 SPEC_FILE_LIMIT = 4
 MAX_FILE_CHARS = 12_000
-BUDGET_CHARS = 80_000
+# The profile API and the meal-plan API must both fit in the same bundle: the
+# generator reads the profile at runtime and then calls the menu endpoints.
+BUDGET_CHARS = 100_000
 
 
 class RepoError(RuntimeError):
@@ -144,14 +150,16 @@ class RepoReader:
         total = 0
         for relative in dict.fromkeys(candidates):
             block_text = self.read(relative)
-            if len(block_text) > self.max_file_chars:
+            was_truncated = len(block_text) > self.max_file_chars
+            if was_truncated:
                 block_text = block_text[: self.max_file_chars] + "\n... [truncated]"
-                truncated.append(relative)
             block = f"### FILE: {relative}\n{block_text}\n"
             if total + len(block) > self.budget_chars:
                 continue
             blocks.append(block)
             included.append(relative)
+            if was_truncated:
+                truncated.append(relative)
             total += len(block)
 
         if not included:

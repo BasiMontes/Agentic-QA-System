@@ -124,3 +124,16 @@ def test_validate_new_path_rejects_escapes_and_disallowed_types(tmp_path):
         reader.validate_new_path("../outside.test.ts")
     with pytest.raises(RepoError, match="file type not allowed"):
         reader.validate_new_path("tests/e2e/generated.txt")
+
+
+def test_profile_api_is_prioritised_over_the_budget(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "tests/components/api").mkdir(parents=True)
+    (repo / "tests/components/api/ProfilesApi.ts").write_text(
+        "export class ProfilesApi {}\n"
+    )
+    reader = RepoReader(repo, budget_chars=1_000)
+
+    bundle = reader.framework_context()
+
+    assert "tests/components/api/ProfilesApi.ts" in bundle.context.files
