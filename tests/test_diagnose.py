@@ -77,7 +77,17 @@ def diagnosis_payload(
     test: str = SPEC_PATHS[0],
     evidence: tuple[str, ...] = ("Error: expect(received).toBe(expected)", "Expected: 2"),
     category: str = "product_bug",
+    premises: list[dict] | None = None,
+    open_questions: list[str] | None = None,
 ) -> dict:
+    if premises is None and category == "product_bug":
+        premises = [
+            {
+                "claim": "The menu must exclude the declared allergen.",
+                "source": "requirement",
+                "verified": True,
+            }
+        ]
     return {
         "findings": [
             {
@@ -85,9 +95,10 @@ def diagnosis_payload(
                 "category": category,
                 "summary": "The menu does not exclude the declared allergen.",
                 "evidence": list(evidence),
+                "premises": premises or [],
             }
         ],
-        "open_questions": [],
+        "open_questions": open_questions or [],
     }
 
 
@@ -241,3 +252,223 @@ def test_strip_ansi_removes_playwright_colour_codes():
     plain = "---- 🔴 Error: Error: Recipe \"Migas\" should not contain gluten"
     assert _strip_ansi(coloured) == plain
     assert _strip_ansi("no colours here") == "no colours here"
+
+
+def test_product_bug_without_premises_is_rejected(tmp_path):
+    store = ready_store(tmp_path)
+    payload = diagnosis_payload()
+    del payload["findings"][0]["premises"]
+    client = FakeClient([json.dumps(payload), json.dumps(payload)])
+
+    with pytest.raises(DiagnoseError, match="requires at least one premise"):
+        diagnose_failures(store, client)
+
+    assert "product_bug requires at least one premise" in client.prompts[1]
+
+
+def test_product_bug_with_an_invented_premise_is_rejected(tmp_path):
+    store = ready_store(tmp_path)
+    invented = diagnosis_payload(
+        premises=[
+            {
+                "claim": "The profile declares cacahuete and gluten.",
+                "source": "spec",
+                "verified": False,
+            }
+        ]
+    )
+    corrected = diagnosis_payload(
+        category="test_defect",
+        premises=[
+            {
+                "claim": "The spec hardcodes cacahuete and gluten.",
+                "source": "spec",
+                "verified": False,
+            }
+        ],
+        open_questions=[
+            "The test invents the allergens: cacahuete and gluten appear only in the spec."
+        ],
+    )
+    client = FakeClient([json.dumps(invented), json.dumps(corrected)])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "test_defect"
+    assert "not verified by the requirement" in client.prompts[1]
+
+
+def test_truncated_context_must_be_named_in_open_questions(tmp_path):
+    store = ready_store(tmp_path)
+    truncated = "tests/components/api/MealPlansApi.ts"
+    store.path("repo_context_diff.json").write_text(
+        json.dumps(
+            {"files": [truncated], "truncated": [truncated], "total_chars": 10}
+        ),
+        encoding="utf-8",
+    )
+    missing_note = diagnosis_payload(
+        category="test_defect",
+        premises=[
+            {"claim": "The spec is wrong.", "source": "spec", "verified": False}
+        ],
+    )
+    corrected = diagnosis_payload(
+        category="test_defect",
+        premises=[
+            {"claim": "The spec is wrong.", "source": "spec", "verified": False}
+        ],
+        open_questions=[f"{truncated} arrived truncated; the cause may be incomplete."],
+    )
+    client = FakeClient([json.dumps(missing_note), json.dumps(corrected)])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "test_defect"
+    assert f"TRUNCATED_CONTEXT: {truncated}" in client.prompts[0]
+    assert "must name the truncated context file" in client.prompts[1]
+
+def test_failed_diagnose_is_retried_from_execution_artifacts(tmp_path):
+    store = ready_store(tmp_path)
+    store.fail("diagnosis did not validate", store.record().calls, stage="diagnose")
+    client = FakeClient([json.dumps(diagnosis_payload())])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "product_bug"
+    record = store.record()
+    assert record.status == "awaiting_failure_analysis_approval"
+    assert record.error is None
+
+
+def test_failed_execute_is_not_retried_as_a_diagnosis(tmp_path):
+    store = ready_store(tmp_path, executed=False)
+    store.fail("playwright crashed", store.record().calls, stage="execute")
+    client = FakeClient([])
+
+    with pytest.raises(DiagnoseError, match="not executed"):
+        diagnose_failures(store, client)
+
+    assert client.prompts == []
+    assert store.record().status == "failed"
+
+def test_product_bug_premise_naming_data_absent_from_requirement_is_rejected(tmp_path):
+    store = ready_store(tmp_path)
+    invented = diagnosis_payload(
+        premises=[
+            {
+                "claim": "The user has declared gluten as an allergen.",
+                "source": "requirement",
+                "verified": True,
+            }
+        ]
+    )
+    corrected = diagnosis_payload(
+        category="test_defect",
+        premises=[
+            {
+                "claim": "The spec hardcodes gluten for the profile.",
+                "source": "spec",
+                "verified": False,
+            }
+        ],
+        open_questions=[
+            "The test invents gluten; the requirement does not name it."
+        ],
+    )
+    client = FakeClient([json.dumps(invented), json.dumps(corrected)])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "test_defect"
+    assert "absent from the requirement: gluten" in client.prompts[1]
+
+
+def test_product_bug_premise_named_in_the_requirement_is_accepted(tmp_path):
+    store = ready_store(tmp_path)
+    store.path("requirement.md").write_text(
+        REQUIREMENT + "\n- AC-2 the menu excludes gluten\n", encoding="utf-8"
+    )
+    payload = diagnosis_payload(
+        premises=[
+            {
+                "claim": "The requirement excludes gluten.",
+                "source": "requirement",
+                "verified": True,
+            }
+        ]
+    )
+    client = FakeClient([json.dumps(payload)])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "product_bug"
+
+def test_an_unapproved_diagnosis_can_be_rerun(tmp_path):
+    store = ready_store(tmp_path)
+    first = FakeClient(
+        [
+            json.dumps(
+                diagnosis_payload(
+                    category="test_defect",
+                    premises=[
+                        {
+                            "claim": "The spec is wrong.",
+                            "source": "spec",
+                            "verified": False,
+                        }
+                    ],
+                )
+            )
+        ]
+    )
+    diagnose_failures(store, first)
+    assert store.record().status == "awaiting_failure_analysis_approval"
+
+    second = FakeClient([json.dumps(diagnosis_payload())])
+
+    analysis = diagnose_failures(store, second)
+
+    assert analysis.findings[0].category == "product_bug"
+    assert store.record().status == "awaiting_failure_analysis_approval"
+
+def test_product_bug_cannot_rest_on_data_only_the_spec_states(tmp_path):
+    store = ready_store(tmp_path)
+    spec = store.diff().model_dump(mode="json")
+    spec["files"][0]["content"] = (
+        "test('x', async () => {\n"
+        "  const declaredAllergens = ['cacahuete', 'gluten'];\n"
+        "  expect(declaredAllergens).toHaveLength(2);\n"
+        "});\n"
+    )
+    store.path("diff.json").write_text(json.dumps(spec), encoding="utf-8")
+    restated = diagnosis_payload(
+        premises=[
+            {
+                "claim": "Every recipe is free of the allergens declared in the profile.",
+                "source": "requirement",
+                "verified": True,
+            }
+        ]
+    )
+    corrected = diagnosis_payload(
+        category="test_defect",
+        premises=[
+            {
+                "claim": "The spec hardcodes cacahuete and gluten.",
+                "source": "spec",
+                "verified": False,
+            }
+        ],
+        open_questions=[
+            "The test invents cacahuete and gluten; the profile declares huevo."
+        ],
+    )
+    client = FakeClient([json.dumps(restated), json.dumps(corrected)])
+
+    analysis = diagnose_failures(store, client)
+
+    assert analysis.findings[0].category == "test_defect"
+    assert (
+        "only the generated spec states: cacahuete, gluten" in client.prompts[1]
+    )

@@ -216,8 +216,12 @@ bundle makes the model slower.
 - A scenario that references an unknown acceptance criterion rejects the whole reply.
 - Scenario ids are unique; ranks are unique and contiguous from 1.
 - The test plan must cover every selected scenario and cite only files that were read.
+- The plan must not invent per-person profile data: allergen literals in
+  `case.data` are rejected. The value is read from the profile at runtime.
 - The diff must cover every plan case exactly once, create only new specs under
   `tests/e2e`, resolve every relative import and contain a Playwright test call.
+  A profile-like array of known allergen literals is rejected; the spec reads
+  `api.profiles.getOwnProfile()` (or the repository's equivalent) instead.
 - Apply requires `diff_approved`, a repository that still matches the diff
   stage's context, and new target paths only; a failed write is rolled back.
 - Execute requires `applied`, the same repository root recorded in `apply.json`,
@@ -226,6 +230,16 @@ bundle makes the model slower.
 - Diagnose requires a failed `executed` run. A finding must target an executed
   spec and quote evidence that exists verbatim in the requirement, plan, specs
   or logs; the category is one of the four closed values.
+- A `product_bug` diagnosis must list its premises (the input data the test
+  assumes) and every premise must be verified by the requirement. Profile and
+  database values are not provided to the diagnosis stage, and execution logs
+  repeat the test's own assertion, so none of them can verify an input datum.
+  A value that exists only in the generated spec or in the workflow's plan
+  cannot support a `product_bug`, and neither can an allergen literal absent
+  from the requirement; the diagnosis must use `test_defect` or
+  `ambiguous_requirement` and name the unverified premise.
+- A truncated repository context is named in `open_questions`; the diagnosis
+  does not assert a cause that depends on content it could not read.
 - Patch requires `failure_analysis_approved` and a failed execution. It may
   replace only files read whole, the content must differ from the current file,
   a patched spec must keep a Playwright test call, a patched JSON file must still

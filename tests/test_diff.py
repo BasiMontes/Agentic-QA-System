@@ -163,3 +163,56 @@ def test_model_error_fails_the_diff_stage(tmp_path):
     record = store.record()
     assert record.status == "failed"
     assert record.stage == "diff"
+
+
+def test_diff_rejects_hardcoded_profile_allergens(tmp_path):
+    store = ready_store(tmp_path, selected=("SC-1",))
+    reader = RepoReader(make_repo(tmp_path))
+    payload = diff_payload(("TC-1",))
+    payload["files"][0]["content"] = (
+        "const declaredAllergens = ['cacahuete', 'gluten'];\n"
+        "test('x', async () => {});\n"
+    )
+    client = FakeClient([json.dumps(payload)] * 2)
+
+    with pytest.raises(DiffError, match="profile allergens are hardcoded"):
+        generate_diff(store, reader, client)
+
+    assert "read them from the profile at runtime" in client.prompts[1]
+
+
+def test_diff_accepts_allergens_read_from_the_profile(tmp_path):
+    store = ready_store(tmp_path, selected=("SC-1",))
+    reader = RepoReader(make_repo(tmp_path))
+    payload = diff_payload(("TC-1",))
+    payload["files"][0]["content"] = (
+        "test.use({ role: 'alergia' });\n"
+        "test('x', async ({ api }) => {\n"
+        "  const [, profile] = await api.profiles.getOwnProfile();\n"
+        "  const declaredAllergens = profile.alergenos;\n"
+        "  expect(declaredAllergens).toBeDefined();\n"
+        "});\n"
+    )
+    client = FakeClient([json.dumps(payload)])
+
+    generate_diff(store, reader, client)
+
+    assert store.record().status == "awaiting_diff_approval"
+
+
+def test_diff_requires_a_persona_when_it_reads_a_profile(tmp_path):
+    store = ready_store(tmp_path, selected=("SC-1",))
+    reader = RepoReader(make_repo(tmp_path))
+    payload = diff_payload(("TC-1",))
+    payload["files"][0]["content"] = (
+        "test('x', async ({ api }) => {\n"
+        "  const [, profile] = await api.profiles.getOwnProfile();\n"
+        "  expect(profile.alergenos).toBeDefined();\n"
+        "});\n"
+    )
+    client = FakeClient([json.dumps(payload)] * 2)
+
+    with pytest.raises(DiffError, match="without selecting a persona"):
+        generate_diff(store, reader, client)
+
+    assert "test.use({ role: ... })" in client.prompts[1]
