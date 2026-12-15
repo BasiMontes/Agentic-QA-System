@@ -1,0 +1,22 @@
+{
+  "repo": "<repo>",
+  "command": [
+    "npx",
+    "playwright",
+    "test",
+    "tests/e2e/menu-safety/allergen-compliance.test.ts",
+    "tests/e2e/menu-safety/diet-compliance.test.ts",
+    "tests/e2e/menu-safety/menu-idempotency.test.ts"
+  ],
+  "paths": [
+    "tests/e2e/menu-safety/allergen-compliance.test.ts",
+    "tests/e2e/menu-safety/diet-compliance.test.ts",
+    "tests/e2e/menu-safety/menu-idempotency.test.ts"
+  ],
+  "started_at": "2026-12-14T14:36:30.250615Z",
+  "finished_at": "2026-12-14T14:36:35.193340Z",
+  "duration_ms": 4942,
+  "exit_code": 0,
+  "timed_out": false,
+  "passed": true
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "gate": "scope",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-11T09:51:38.102311Z",
+    "note": "Evidence run: spec with explicit roles, real stack, green execution target"
+  },
+  {
+    "gate": "test_plan",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-11T09:52:20.330580Z",
+    "note": null
+  },
+  {
+    "gate": "diff",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-11T09:53:18.518850Z",
+    "note": null
+  },
+  {
+    "gate": "failure_analysis",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-14T14:41:28.005856Z",
+    "note": "Re-diagnosed after the ANSI fix and the premise contract: the invented allergens cacahuete/gluten live only in the generated spec. FRESCO-1406."
+  }
+]

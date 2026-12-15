@@ -1,0 +1,78 @@
+{
+  "cases": [
+    {
+      "id": "TC-1",
+      "scenario_ref": "SC-1",
+      "title": "Verify allergen exclusion in generated menu",
+      "preconditions": [
+        "The user profile is read from the profile API at runtime.",
+        "The user has a profile with specific allergens defined."
+      ],
+      "steps": [
+        "Authenticate as the user.",
+        "Retrieve the user's current profile to identify declared allergens.",
+        "Generate a weekly menu using the MealPlansApi.",
+        "Retrieve the generated menu recipes.",
+        "Verify that no recipe in the menu contains any of the declared allergens."
+      ],
+      "data": {},
+      "expected": "All recipes in the generated menu are free of the allergens declared in the user profile.",
+      "framework_files": [
+        "tests/components/api/ProfilesApi.ts",
+        "tests/components/api/MealPlansApi.ts",
+        "tests/components/api/RecipesApi.ts"
+      ],
+      "automation_notes": ""
+    },
+    {
+      "id": "TC-2",
+      "scenario_ref": "SC-2",
+      "title": "Verify diet compliance in generated menu",
+      "preconditions": [
+        "The user profile is read from the profile API at runtime.",
+        "The user has a profile with a specific diet (e.g., Vegan) selected."
+      ],
+      "steps": [
+        "Authenticate as the user.",
+        "Retrieve the user's current profile to identify the selected diet.",
+        "Generate a weekly menu using the MealPlansApi.",
+        "Retrieve the generated menu recipes.",
+        "Verify that every recipe in the menu adheres to the selected diet constraints."
+      ],
+      "data": {},
+      "expected": "All recipes in the generated menu respect the diet constraints defined in the user profile.",
+      "framework_files": [
+        "tests/components/api/ProfilesApi.ts",
+        "tests/components/api/MealPlansApi.ts",
+        "tests/components/api/RecipesApi.ts"
+      ],
+      "automation_notes": ""
+    },
+    {
+      "id": "TC-3",
+      "scenario_ref": "SC-1",
+      "title": "Verify menu generation idempotency",
+      "preconditions": [
+        "The user profile is read from the profile API at runtime.",
+        "A specific seed is used for menu generation."
+      ],
+      "steps": [
+        "Authenticate as the user.",
+        "Generate a menu for a specific week using a fixed seed.",
+        "Store the resulting menu structure.",
+        "Generate a menu for the same week using the same profile and the same seed.",
+        "Compare the second menu with the first menu."
+      ],
+      "data": {},
+      "expected": "The two generated menus are identical.",
+      "framework_files": [
+        "tests/components/api/MealPlansApi.ts"
+      ],
+      "automation_notes": ""
+    }
+  ],
+  "open_questions": [
+    "Does the MealPlansApi support passing a specific seed for deterministic generation as required by AC-3?",
+    "Is there a specific API method to verify diet compliance beyond checking individual recipe attributes?"
+  ]
+}

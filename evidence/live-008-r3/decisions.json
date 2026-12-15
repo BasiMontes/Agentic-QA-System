@@ -1,0 +1,23 @@
+[
+  {
+    "gate": "scope",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-14T14:35:41.140093Z",
+    "note": "Allergens and diet are read from the local profile at runtime; the supported set is the one the profile API returns. Seed is fixed by the week fixture."
+  },
+  {
+    "gate": "test_plan",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-14T14:35:47.141173Z",
+    "note": null
+  },
+  {
+    "gate": "diff",
+    "status": "approved",
+    "decided_by": "live-evidence",
+    "decided_at": "2026-12-14T14:36:27.411263Z",
+    "note": null
+  }
+]

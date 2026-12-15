@@ -1,0 +1,98 @@
+{
+  "run_id": "live-008",
+  "stage": "diagnose",
+  "status": "failure_analysis_approved",
+  "created_at": "2026-12-11T09:51:01.957221Z",
+  "updated_at": "2026-12-14T14:41:28.007445Z",
+  "calls": [
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.6-flash",
+      "prompt_tokens": 1242,
+      "completion_tokens": 1124,
+      "cost_usd": 0.0,
+      "latency_ms": 35847
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.6-flash",
+      "prompt_tokens": 24475,
+      "completion_tokens": 719,
+      "cost_usd": 0.0,
+      "latency_ms": 41394
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.6-flash",
+      "prompt_tokens": 24661,
+      "completion_tokens": 783,
+      "cost_usd": 0.0,
+      "latency_ms": 47944
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.6-flash",
+      "prompt_tokens": 4755,
+      "completion_tokens": 188,
+      "cost_usd": 0.0,
+      "latency_ms": 36618
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.6-flash",
+      "prompt_tokens": 4866,
+      "completion_tokens": 192,
+      "cost_usd": 0.0,
+      "latency_ms": 45528
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4541,
+      "completion_tokens": 296,
+      "cost_usd": 0.0,
+      "latency_ms": 3914
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4634,
+      "completion_tokens": 225,
+      "cost_usd": 0.0,
+      "latency_ms": 1330
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4609,
+      "completion_tokens": 207,
+      "cost_usd": 0.0,
+      "latency_ms": 1510
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4652,
+      "completion_tokens": 228,
+      "cost_usd": 0.0,
+      "latency_ms": 2150
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4646,
+      "completion_tokens": 274,
+      "cost_usd": 0.0,
+      "latency_ms": 5609
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 4689,
+      "completion_tokens": 230,
+      "cost_usd": 0.0,
+      "latency_ms": 6044
+    }
+  ],
+  "error": null
+}

@@ -1,0 +1,101 @@
+{
+  "requirement": {
+    "id": "REQ-1",
+    "title": "Allergy-safe weekly menu",
+    "summary": "Generate a weekly menu that excludes user-declared allergens, adheres to the selected diet, and produces deterministic results when provided with the same profile and seed.",
+    "acceptance_criteria": [
+      {
+        "id": "AC-1",
+        "text": "Every recipe in the generated menu is free of the allergens declared in the profile."
+      },
+      {
+        "id": "AC-2",
+        "text": "Every recipe in the generated menu respects the selected diet."
+      },
+      {
+        "id": "AC-3",
+        "text": "A menu generated twice with the same profile and seed is identical."
+      }
+    ]
+  },
+  "scenarios": {
+    "scenarios": [
+      {
+        "id": "SC-1",
+        "title": "Verify declared allergens are completely excluded from all recipes in generated menu",
+        "description": "Generate a weekly menu for a user profile with multiple declared allergens (e.g., peanuts, gluten) and verify that no recipe in the generated menu contains any declared allergen ingredients.",
+        "requirement_ref": "AC-1",
+        "type": "happy_path",
+        "risk": "high",
+        "rank": 1,
+        "rationale": "Direct health and safety risk: inclusion of declared allergens can cause severe adverse health effects."
+      },
+      {
+        "id": "SC-2",
+        "title": "Verify generated menu recipes strictly respect selected diet",
+        "description": "Generate a weekly menu for a user profile with a selected diet (e.g., vegan) and check that every recipe in the menu adheres to that diet's rules.",
+        "requirement_ref": "AC-2",
+        "type": "happy_path",
+        "risk": "high",
+        "rank": 2,
+        "rationale": "Failing to respect diet choices violates core feature promises and damages user trust."
+      },
+      {
+        "id": "SC-3",
+        "title": "Verify deterministic menu output with identical profile and seed",
+        "description": "Generate a weekly menu twice using the exact same profile data and seed value, and compare the two generated outputs to ensure identical recipe selections and order.",
+        "requirement_ref": "AC-3",
+        "type": "happy_path",
+        "risk": "medium",
+        "rank": 3,
+        "rationale": "Determinism ensures reproducible menu generation and predictable user experience."
+      },
+      {
+        "id": "SC-4",
+        "title": "Handle restrictive profile where allergen and diet filters match zero recipes",
+        "description": "Attempt to generate a menu for a user profile with restrictive allergen and diet preferences for which insufficient eligible recipes exist in the database.",
+        "requirement_ref": "AC-1",
+        "type": "edge",
+        "risk": "medium",
+        "rank": 4,
+        "rationale": "Validates system error handling or warning behavior when strict allergen filtering leaves no eligible recipes."
+      },
+      {
+        "id": "SC-5",
+        "title": "Verify seed variation produces different menu outputs for the same profile",
+        "description": "Generate menus using the same profile parameters but two different seed values, and verify that the menu outputs differ.",
+        "requirement_ref": "AC-3",
+        "type": "edge",
+        "risk": "low",
+        "rank": 5,
+        "rationale": "Ensures that the seed parameter actually controls variation in menu selection."
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "AS-1",
+        "statement": "The system receives seed values explicitly or generates/stores them for reproducible menu creation.",
+        "rationale": "AC-3 requires identical menu generation when given the same seed, implying seed support exists in the menu generator service."
+      },
+      {
+        "id": "AS-2",
+        "statement": "All recipes in the recipe database are tagged with accurate ingredient allergen data and diet classifications.",
+        "rationale": "Filtering menu recipes effectively relies on comprehensive and accurate recipe metadata."
+      }
+    ],
+    "ambiguities": [
+      {
+        "id": "AM-1",
+        "question": "What behavior or user notification should occur if the recipe database cannot provide enough safe recipes to fulfill a complete weekly menu due to restrictive allergen or diet settings?",
+        "impact": "high",
+        "blocking": true
+      },
+      {
+        "id": "AM-2",
+        "question": "How is the seed provided or controlled by the user or client system (e.g., query parameter, API body parameter, or automatic session seed)?",
+        "impact": "medium",
+        "blocking": false
+      }
+    ]
+  }
+}
