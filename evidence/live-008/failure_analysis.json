@@ -1,0 +1,25 @@
+{
+  "findings": [
+    {
+      "test": "tests/e2e/menu-safety/menuSafety.test.ts",
+      "category": "test_defect",
+      "summary": "The test assumes specific allergens ('cacahuete', 'gluten') are declared in the user profile, but these values are not defined in the requirement.",
+      "evidence": [
+        "const declaredAllergens = ['cacahuete', 'gluten'];",
+        "expect(received).not.toContain(expected) // indexOf",
+        "Expected value: not \"gluten\"",
+        "Received array:     [\"gluten\"]"
+      ],
+      "premises": [
+        {
+          "claim": "The user profile has 'cacahuete' and 'gluten' declared as allergens.",
+          "source": "spec",
+          "verified": false
+        }
+      ]
+    }
+  ],
+  "open_questions": [
+    "tests/components/api/MealPlansApi.ts"
+  ]
+}

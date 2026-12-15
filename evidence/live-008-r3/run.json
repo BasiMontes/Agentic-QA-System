@@ -1,0 +1,34 @@
+{
+  "run_id": "live-008-r3",
+  "stage": "execute",
+  "status": "executed",
+  "created_at": "2026-12-14T14:35:33.204944Z",
+  "updated_at": "2026-12-14T14:36:35.194699Z",
+  "calls": [
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 1242,
+      "completion_tokens": 728,
+      "cost_usd": 0.0,
+      "latency_ms": 3741
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 30328,
+      "completion_tokens": 715,
+      "cost_usd": 0.0,
+      "latency_ms": 2617
+    },
+    {
+      "provider": "openai-compatible",
+      "model": "gemini-3.1-flash-lite",
+      "prompt_tokens": 30691,
+      "completion_tokens": 1063,
+      "cost_usd": 0.0,
+      "latency_ms": 7001
+    }
+  ],
+  "error": null
+}

@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "id": "TC-101",
+      "scenario_ref": "SC-1",
+      "title": "Verify declared allergens are completely excluded from all recipes in generated menu",
+      "preconditions": [
+        "User profile has declared allergens configured (e.g., cacahuete, gluten)",
+        "User is authenticated with a valid API token"
+      ],
+      "steps": [
+        "Find a available ISO week for menu generation using MealPlansApi.findFreeWeek",
+        "Generate a weekly meal plan by calling MealPlansApi.generateMenuForWeek",
+        "Retrieve generated meal plan recipe slots via MealPlansApi.getMealPlanRecipes",
+        "Verify each recipe slot ingredient/allergen list against all declared allergens"
+      ],
+      "data": {
+        "allergens": "cacahuete, gluten",
+        "semana_iso": "2026-W15"
+      },
+      "expected": "None of the 21 meal slots in the generated menu contain any of the declared profile allergens.",
+      "framework_files": [
+        "tests/components/api/MealPlansApi.ts",
+        "tests/components/ApiFixture.ts",
+        "tests/components/TestFixture.ts"
+      ],
+      "automation_notes": "Uses MealPlansApi to generate a weekly plan for a profile with declared allergens and inspects recipe allergens in returned slots."
+    },
+    {
+      "id": "TC-102",
+      "scenario_ref": "SC-2",
+      "title": "Verify generated menu recipes strictly respect selected diet",
+      "preconditions": [
+        "User profile has a selected diet preference configured (e.g., vegano)",
+        "User is authenticated with a valid API token"
+      ],
+      "steps": [
+        "Find an available ISO week for menu generation using MealPlansApi.findFreeWeek",
+        "Generate a weekly meal plan using MealPlansApi.generateMenuForVeganLactoseFreeProfile or MealPlansApi.generateMenuForWeek",
+        "Retrieve recipe details for all generated slots via MealPlansApi.getMealPlanRecipes",
+        "Assert that every recipe slot satisfies the dietary rules of the selected profile diet"
+      ],
+      "data": {
+        "dieta": "vegano",
+        "semana_iso": "2026-W16"
+      },
+      "expected": "All 21 recipe slots in the generated menu strictly conform to the selected diet rules (e.g. recipes.dieta.vegano equals true for all slots).",
+      "framework_files": [
+        "tests/components/api/MealPlansApi.ts",
+        "tests/components/ApiFixture.ts",
+        "tests/components/TestFixture.ts"
+      ],
+      "automation_notes": "Invokes MealPlansApi methods to generate and inspect menu recipes against profile diet constraints."
+    }
+  ],
+  "open_questions": [
+    "ProfilesApi.ts is omitted from FRAMEWORK_FILES; how should test profiles be dynamically updated with custom allergens or diet preferences prior to calling MealPlansApi?"
+  ]
+}

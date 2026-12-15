@@ -1,0 +1,30 @@
+{
+  "files": [
+    {
+      "path": "tests/e2e/menu-safety/allergen-compliance.test.ts",
+      "case_ids": [
+        "TC-1"
+      ],
+      "content": "import { test, expect } from '@TestFixture';\n\ntest.describe('Allergen exclusion', () => {\n  test.use({ role: 'alergia' });\n\n  test('Verify allergen exclusion in generated menu', async ({ api }) => {\n    const [, profile] = await api.profiles.getOwnProfile();\n    const week = await api.mealPlans.findFreeWeek();\n    \n    await api.mealPlans.generateMenuForWeek(week);\n    const menu = await api.mealPlans.readMenuForWeek(week);\n    \n    const declaredAllergens = profile.alergenos;\n    for (const row of menu.rows) {\n      if (row.recipes) {\n        const recipeAllergens = row.recipes.alergenos;\n        const intersection = recipeAllergens.filter(a => declaredAllergens.includes(a));\n        expect(intersection, `Recipe ${row.recipes.nombre} contains declared allergens: ${intersection.join(', ')}`).toHaveLength(0);\n      }\n    }\n  });\n});\n"
+    },
+    {
+      "path": "tests/e2e/menu-safety/diet-compliance.test.ts",
+      "case_ids": [
+        "TC-2"
+      ],
+      "content": "import { test, expect } from '@TestFixture';\n\ntest.describe('Diet compliance', () => {\n  test.use({ role: 'vegano' });\n\n  test('Verify diet compliance in generated menu', async ({ api }) => {\n    const [, profile] = await api.profiles.getOwnProfile();\n    const week = await api.mealPlans.findFreeWeek();\n    \n    await api.mealPlans.generateMenuForWeek(week);\n    const menu = await api.mealPlans.readMenuForWeek(week);\n    \n    for (const row of menu.rows) {\n      if (row.recipes) {\n        if (profile.dieta_vegano) {\n          expect(row.recipes.dieta.vegano, `Recipe ${row.recipes.nombre} must be vegan`).toBe(true);\n        }\n        if (profile.dieta_vegetariano) {\n          expect(row.recipes.dieta.vegetariano, `Recipe ${row.recipes.nombre} must be vegetarian`).toBe(true);\n        }\n      }\n    }\n  });\n});\n"
+    },
+    {
+      "path": "tests/e2e/menu-safety/menu-idempotency.test.ts",
+      "case_ids": [
+        "TC-3"
+      ],
+      "content": "import { test, expect } from '@TestFixture';\n\ntest.describe('Menu generation idempotency', () => {\n  test.use({ role: 'familia' });\n\n  test('Verify menu generation idempotency', async ({ api }) => {\n    const week = await api.mealPlans.findFreeWeek();\n    const seed = 'fixed-seed-123';\n    \n    // First generation\n    await api.mealPlans.generateMenuForWeek({ ...week, seed });\n    const menu1 = await api.mealPlans.readMenuForWeek(week);\n    \n    // Cleanup\n    await api.mealPlans.deleteMenuForWeek(week);\n    \n    // Second generation\n    await api.mealPlans.generateMenuForWeek({ ...week, seed });\n    const menu2 = await api.mealPlans.readMenuForWeek(week);\n    \n    expect(menu1.rows.map(r => r.recipe_id)).toEqual(menu2.rows.map(r => r.recipe_id));\n  });\n});\n"
+    }
+  ],
+  "open_questions": [
+    "The MealPlansApi.generateMenuForWeek method does not currently accept a 'seed' parameter in its signature, though the test plan requires it. I have assumed it can be passed in the payload.",
+    "The profile API does not explicitly expose a 'seed' field for menu generation; I have assumed the seed is passed as part of the generation payload.",
+    "The framework does not provide a direct way to verify if a recipe adheres to all diet constraints without manual inspection of the recipe object returned by the API."
+  ]
+}

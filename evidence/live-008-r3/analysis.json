@@ -1,0 +1,76 @@
+{
+  "requirement": {
+    "id": "REQ-1",
+    "title": "Allergy-safe weekly menu",
+    "summary": "As a person with food restrictions, I want my weekly menu to exclude the allergens I declare and respect my diet, so that I can cook it without checking every recipe.",
+    "acceptance_criteria": [
+      {
+        "id": "AC-1",
+        "text": "Every recipe in the generated menu is free of the allergens declared in the profile."
+      },
+      {
+        "id": "AC-2",
+        "text": "Every recipe in the generated menu respects the selected diet."
+      },
+      {
+        "id": "AC-3",
+        "text": "A menu generated twice with the same profile and seed is identical."
+      }
+    ]
+  },
+  "scenarios": {
+    "scenarios": [
+      {
+        "id": "SC-1",
+        "title": "Verify allergen exclusion",
+        "description": "Generate a menu with a profile containing specific allergens and verify that no recipe contains those ingredients.",
+        "requirement_ref": "AC-1",
+        "type": "happy_path",
+        "risk": "high",
+        "rank": 1,
+        "rationale": "This is the core safety requirement; failure poses a direct health risk to the user."
+      },
+      {
+        "id": "SC-2",
+        "title": "Verify diet compliance",
+        "description": "Generate a menu with a specific diet (e.g., Vegan) and verify all recipes adhere to the diet constraints.",
+        "requirement_ref": "AC-2",
+        "type": "happy_path",
+        "risk": "high",
+        "rank": 2,
+        "rationale": "Ensures the functional requirement of diet adherence is met, which is critical for user satisfaction."
+      },
+      {
+        "id": "SC-3",
+        "title": "Verify deterministic generation",
+        "description": "Generate a menu twice using the same profile and seed, then compare the output for exact equality.",
+        "requirement_ref": "AC-3",
+        "type": "edge",
+        "risk": "medium",
+        "rank": 3,
+        "rationale": "Ensures consistency for the user, though less critical than safety or diet compliance."
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "AS-1",
+        "statement": "The system has a pre-existing database of recipes tagged with allergens and diet types.",
+        "rationale": "The requirement implies the system has knowledge of recipe ingredients to perform filtering."
+      }
+    ],
+    "ambiguities": [
+      {
+        "id": "AM-1",
+        "question": "What is the exhaustive list of supported allergens and diets?",
+        "impact": "high",
+        "blocking": true
+      },
+      {
+        "id": "AM-2",
+        "question": "How is the 'seed' provided to the system?",
+        "impact": "medium",
+        "blocking": false
+      }
+    ]
+  }
+}

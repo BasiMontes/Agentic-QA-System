@@ -1,0 +1,13 @@
+{
+  "files": [
+    {
+      "path": "tests/e2e/menu-safety/menuSafety.test.ts",
+      "case_ids": [
+        "TC-101",
+        "TC-102"
+      ],
+      "content": "import { test, expect } from '../../components/TestFixture';\n\ntest.describe('Menu Safety - Allergens and Diets', () => {\n  test.describe('TC-101', () => {\n    test.use({ role: 'alergia' });\n\n    test('Verify declared allergens are completely excluded from all recipes in generated menu', async ({ api }) => {\n      const declaredAllergens = ['cacahuete', 'gluten'];\n      const week = await api.mealPlans.findFreeWeek();\n\n      try {\n        await api.mealPlans.generateMenuForWeek(week);\n        const [, plans] = await api.mealPlans.listOwnMealPlans();\n        const plan = plans.find((p) => p.semana_iso === week.semana_iso);\n        expect(plan, `Meal plan for week ${week.semana_iso} should exist`).toBeDefined();\n\n        const [, slots] = await api.mealPlans.getMealPlanRecipes(plan!.id);\n        expect(slots, 'Generated menu should contain 21 meal slots').toHaveLength(21);\n\n        for (const slot of slots) {\n          const recipeAllergens = slot.recipes?.alergenos ?? [];\n          for (const allergen of declaredAllergens) {\n            expect(\n              recipeAllergens,\n              `Recipe \"${slot.recipes?.nombre}\" in slot ${slot.id} should not contain allergen ${allergen}`,\n            ).not.toContain(allergen);\n          }\n        }\n      } finally {\n        await api.mealPlans.deleteMenuForWeek(week);\n      }\n    });\n  });\n\n  test.describe('TC-102', () => {\n    test.use({ role: 'vegano' });\n\n    test('Verify generated menu recipes strictly respect selected diet', async ({ api }) => {\n      const week = await api.mealPlans.findFreeWeek();\n\n      try {\n        await api.mealPlans.generateMenuForWeek(week);\n        const [, plans] = await api.mealPlans.listOwnMealPlans();\n        const plan = plans.find((p) => p.semana_iso === week.semana_iso);\n        expect(plan, `Meal plan for week ${week.semana_iso} should exist`).toBeDefined();\n\n        const [, slots] = await api.mealPlans.getMealPlanRecipes(plan!.id);\n        expect(slots, 'Generated menu should contain 21 meal slots').toHaveLength(21);\n\n        for (const slot of slots) {\n          expect(\n            slot.recipes?.dieta?.vegano,\n            `Recipe \"${slot.recipes?.nombre}\" in slot ${slot.id} should have vegan diet set to true`,\n          ).toBe(true);\n        }\n      } finally {\n        await api.mealPlans.deleteMenuForWeek(week);\n      }\n    });\n  });\n});\n"
+    }
+  ],
+  "open_questions": []
+}
